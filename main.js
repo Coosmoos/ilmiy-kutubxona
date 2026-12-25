@@ -158,9 +158,11 @@ function kind(i) {
   if (/synthesis|characteri|effect|influence|experiment|strength|hydration|reactivity|properties/.test(x)) return 'lab';
   return 'paper';
 }
+const chips = i => (lang === 'uz' ? about(i).c : (about(i).cs || {})[lang]) || [];
 function describe(i) {
   if (i.summary) return i.summary;
-  if (lang === 'uz' && about(i).u) return about(i).u;
+  const said = about(i)[lang === 'uz' ? 'u' : lang];
+  if (said) return said;
   const n = (i.note || '').split('\n');
   return (n.length > 1 ? n.slice(1).join(' ') : n[0]).trim() || (S.v >= 3 && !docs.about.data && !docs.about.got ? t('aboutWait') : '');
 }
@@ -427,7 +429,7 @@ function folder(body, list, q) {
     const text = describe(i), e = h('button', { className: 'entry', onclick: () => detail(i) }, art(kind(i)), h('span', { className: 'what' }, h('b', {}, i.title),
       h('small', {}, [i.authors, i.year, i.read && t('isread'), !i.mime && t('noPdf'), i.noAi && '🔒', q && label(home(i.topic))].filter(Boolean).join(' · ')),
       text && h('span', { className: 'about' }, text),
-      lang === 'uz' && about(i).c && h('span', { className: 'chips' }, ...about(i).c.map(c => h('i', {}, c)))));
+      chips(i).length > 0 && h('span', { className: 'chips' }, ...chips(i).map(c => h('i', {}, c)))));
     e.style.setProperty('--n', Math.min(n, 12));
     return e;
   }));
