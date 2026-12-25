@@ -56,6 +56,15 @@ const L = {
   PDF_ONLY: ['Qisqacha mazmun faqat PDF uchun.', 'Summaries work for PDF only.', 'Только для PDF.', 'PDF만 요약할 수 있습니다.'],
   pickRole: ['Kamida bitta bo\'limga "Ko\'radi" yoki "Tahrirlaydi" ni tanlang.', 'Choose "View" or "Edit" for at least one section.', 'Выберите «Просмотр» или «Правка» хотя бы для одного раздела.', '하나 이상의 항목에서 "보기" 또는 "편집"을 선택하세요.'],
   SHARE_FAILED: ['Google Drive papkani ulashishga ruxsat bermadi. ', 'Google Drive refused to share the folder. ', 'Google Drive не разрешил открыть доступ к папке. ', 'Google Drive가 폴더 공유를 거부했습니다. '],
+  invite: ['🔗 Havola yuborish', '🔗 Send link', '🔗 Отправить ссылку', '🔗 링크 보내기'],
+  inApp: ['Dastur havolasi', 'Link to the app', 'Ссылка на приложение', '앱 링크'],
+  inDrive: ['Faqat Drive papkasi', 'Drive folder only', 'Только папка Drive', 'Drive 폴더만'],
+  appNote: ['Dastur undan o\'z Google Drive\'iga ruxsat so\'raydi. O\'zingizning boshqa akkauntingiz uchun mos.', 'The app will ask this person for access to their own Google Drive. Best for your own other accounts.', 'Приложение запросит у человека доступ к его Google Drive. Подходит для ваших других аккаунтов.', '앱이 상대방의 Google Drive 접근 권한을 요청합니다. 본인의 다른 계정에 적합합니다.'],
+  driveNote: ['Hech qanday ruxsat so\'ralmaydi, fayllar to\'g\'ridan-to\'g\'ri Drive\'da ochiladi. Boshqa odamlar uchun mos.', 'Asks for no permissions; files open directly in Drive. Best for other people.', 'Не требует разрешений, файлы открываются прямо в Drive. Подходит для других людей.', '권한 요청 없이 Drive에서 바로 열립니다. 다른 사람에게 적합합니다.'],
+  letter: ['Assalomu alaykum! Ilmiy kutubxonam uchun havola:\n{link}\n\nShu Gmail bilan kiring: {mail}', 'Hello! Here is the link to my research library:\n{link}\n\nPlease sign in with this Gmail: {mail}', 'Здравствуйте! Ссылка на мою научную библиотеку:\n{link}\n\nВойдите с этим Gmail: {mail}', '안녕하세요! 제 연구 서재 링크입니다:\n{link}\n\n이 Gmail로 로그인해 주세요: {mail}'],
+  copy: ['Nusxalash', 'Copy', 'Скопировать', '복사'],
+  copied: ['Nusxalandi ✓', 'Copied ✓', 'Скопировано ✓', '복사됨 ✓'],
+  copyKey: ['Matn belgilandi, Ctrl+C bosing', 'Text selected, press Ctrl+C', 'Текст выделен, нажмите Ctrl+C', '선택됨, Ctrl+C를 누르세요'],
   BAD_EMAIL: ['Gmail manzilini tekshiring.', 'Check the email address.', 'Проверьте адрес.', '이메일 주소를 확인하세요.'],
   saving: ['Saqlanmoqda…', 'Saving…', 'Сохранение…', '저장 중…'],
   noPdf: ['PDF yo\'q', 'no PDF', 'нет PDF', 'PDF 없음'],
@@ -542,6 +551,33 @@ function detail(i) {
   document.body.append(d); d.showModal();
 }
 
+// A ready message for someone who was given access. The owner sends it; nothing goes out from here.
+function invite(mail) {
+  const roles = S.members[mail] || {}, d = h('dialog', { onclose: () => d.remove() });
+  const drive = S.dirs ? Object.keys(roles).filter(s => S.dirs[s]).map(s => `${t(s)}: https://drive.google.com/drive/folders/${S.dirs[s]}`).join('\n') : '';
+  const text = h('textarea', { rows: 7, ariaLabel: t('invite') }), note = h('p', { className: 'mute' }), row = h('div', { className: 'row' });
+  const which = h('select', { ariaLabel: t('invite'), onchange: show }, h('option', { value: 'app' }, t('inApp')), drive && h('option', { value: 'drive' }, t('inDrive')));
+  function links() {
+    const q = encodeURIComponent, open = (name, href) => h('a', { className: 'btn', target: '_blank', rel: 'noopener', href }, name);
+    row.replaceChildren(h('button', { className: 'primary', onclick: async e => {
+      const b = e.target;
+      try { await navigator.clipboard.writeText(text.value); b.textContent = t('copied'); }
+      catch { text.focus(); text.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} b.textContent = t(ok ? 'copied' : 'copyKey'); }
+    } }, t('copy')),
+    open('Gmail', `https://mail.google.com/mail/?authuser=${q(S.me)}&view=cm&fs=1&to=${q(mail)}&su=${q(t('app'))}&body=${q(text.value)}`),
+    open('Telegram', `https://t.me/share/url?url=${q(text.value)}`),
+    h('button', { onclick: () => d.close() }, t('close')));
+  }
+  function show() {
+    const app = which.value === 'app';
+    text.value = t('letter').replace('{link}', () => app ? SHELL + '/ilmiy-kutubxona/' : drive).replace('{mail}', () => mail);
+    note.textContent = t(app ? 'appNote' : 'driveNote'); links();
+  }
+  text.oninput = links; text.style.width = '100%'; which.style.width = '100%'; text.style.marginTop = '10px';
+  d.append(h('h2', {}, mail), which, note, text, row); show();
+  document.body.append(d); d.showModal();
+}
+
 function settings(main) {
   main.append(h('div', { className: 'panel' }, h('p', {}, t('account') + ': ' + S.me),
     S.owner && h('p', {}, t('key') + ': ' + t(S.gemini ? 'yes' : 'no'))));
@@ -569,13 +605,15 @@ function settings(main) {
         if (!Object.values(r).some(Boolean)) return say(t('pickRole'));
         draft = { email: who, roles: r };  // kept if Google refuses, so nothing has to be typed again
       }
-      run(t('saving'), async () => { S.members = await call('setMember', who, r); if (!email) draft = { email: '', roles: {} }; }).then(() => scrollTo(0, 0));
+      run(t('saving'), async () => { S.members = await call('setMember', who, r); if (!email) draft = { email: '', roles: {} }; })
+        .then(ok => { scrollTo(0, 0); if (ok && !email) invite(who.toLowerCase()); });
       scrollTo(0, 0);
     };
     return h('div', { className: 'member' }, email ? h('b', {}, email) : mail, h('div', { className: 'row' },
       ...['thesis', 'papers', 'slides'].map(s => h('label', {}, t(s), sel[s] = h('select', {},
         ...['', 'view', 'edit'].map(r => h('option', { value: r, selected: (roles[s] || '') === r }, t('r' + (r || '0')))))))),
       h('div', { className: 'row' }, h('button', { className: 'primary', onclick: () => send(Object.fromEntries(Object.entries(sel).map(([s, e]) => [s, e.value]))) }, t('save')),
+        email && h('button', { onclick: () => invite(email) }, t('invite')),
         email && h('button', { onclick: () => send({}) }, t('revoke'))));
   };
   box.append(...Object.entries(S.members).map(([e, r]) => member(e, r)), member('', draft.roles));

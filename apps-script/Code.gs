@@ -47,6 +47,7 @@ function boot() {
     me: me, owner: owner, roles: roles, lists: lists,
     title: roles.thesis || roles.papers ? props_().getProperty('THESIS') || '' : '',
     members: owner ? members_() : null,
+    dirs: owner ? FILES.reduce((r, s) => { r[s] = props_().getProperty('DIR_' + s); return r; }, {}) : null,
     gemini: !!props_().getProperty('GEMINI_KEY')
   };
 }
