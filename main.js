@@ -3,6 +3,8 @@ const L = {
   papers: ['Maqolalar', 'Articles', 'Статьи', '논문'],
   thesis: ['Tezis', 'Thesis', 'Диссертация', '학위논문'],
   slides: ['Taqdimotlar', 'Presentations', 'Презентации', '발표자료'],
+  english: ['Ingliz tili', 'English', 'Английский', '영어'],
+  home: ['🏠 Bosh sahifa', '🏠 Home', '🏠 Главная', '🏠 홈'],
   settings: ['Sozlamalar', 'Settings', 'Настройки', '설정'],
   mine: ['Mening ilmiy ishim', 'My research', 'Моя научная работа', '나의 연구'],
   notitle: ['Mavzuni Sozlamalarda yozing', 'Add your title in Settings', 'Укажите тему в настройках', '설정에서 제목을 입력하세요'],
@@ -277,21 +279,22 @@ function draw() {
   root.lang = lang; paint();
   store.set('S', JSON.stringify({ ...S, members: {} }));
   const y = scrollY;
-  const tabs = ['papers', 'thesis', 'slides'].filter(s => S.roles[s]);
+  const tabs = ['papers', 'thesis', 'slides', 'english'].filter(s => S.roles[s] && (s !== 'english' || S.v >= 3));
   if (tab !== 'settings' && !tabs.includes(tab)) tab = tabs[0] || 'settings';
   const old = document.getElementById('status');
   const main = h('main');
   document.getElementById('app').replaceChildren(
-    h('header', {}, h('h1', {}, t('app')),
+    h('header', {}, h('h1', {}, h('button', { onclick: goHome, title: t('home') }, t('app'))),
       h('select', { ariaLabel: t('lang'), onchange: e => { lang = e.target.value; store.set('lang', lang); draw(); } },
         ...Object.entries(LANGS).map(([k, v]) => h('option', { value: k, selected: k === lang }, v))),
       h('button', { className: 'desk', onclick: refresh }, '⟳ ' + t('refresh')),
       h('button', { ariaLabel: t('theme'), title: t('theme'), onclick: flip }, '🌓')),
     h('nav', {}, ...[...tabs, 'settings'].map(s =>
-      h('button', { 'aria-current': String(s === tab), onclick: () => { tab = s; query = ''; cur = null; draw(); } }, t(s)))),
+      h('button', { 'aria-current': String(s === tab), onclick: () => { tab = s; query = ''; cur = null; if (window.English) English.home(); draw(); } }, t(s)))),
     h('div', { id: 'status', role: 'status' }, old ? old.textContent : ''), main);
   if (tab === 'settings') { settings(main); scrollTo(0, y); return; }
   const body = h('div');
+  if (tab === 'english') { main.append(body); extra('english').then(() => { if (body.isConnected) English.open(body); }, e => say(explain(e))); scrollTo(0, y); return; }
   main.append(h('div', { className: 'bar' },
     h('input', { type: 'search', placeholder: t('search'), ariaLabel: t('search'), value: query, oninput: e => { query = e.target.value; files(body); } }),
     S.roles[tab] === 'edit' && h('button', { className: 'primary', onclick: () => pick(tab === 'papers' && cur || '') }, t('add'))), body);
@@ -302,6 +305,15 @@ function refresh() {
   window.top.postMessage('reload', SHELL);
   say(t('loading')); load().catch(e => say(explain(e)));
 }
+function goHome() { tab = 'papers'; query = ''; cur = null; draw(); scrollTo(0, 0); }
+// Bigger sections live in their own files and load when first opened.
+const extras = {};
+const extra = name => extras[name] ||= new Promise((ok, no) => {
+  const s = document.createElement('script');
+  s.src = `${SHELL}/ilmiy-kutubxona/${name}.js?t=${Date.now()}`; s.onload = ok;
+  s.onerror = () => { delete extras[name]; no(new Error(name + '.js')); };
+  document.head.append(s);
+});
 function flip() {
   const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches;
   root.dataset.theme = dark ? 'light' : 'dark'; store.set('theme', root.dataset.theme);
@@ -312,6 +324,7 @@ function files(body) {
   const list = all.filter(i => !q || [i.title, i.authors, i.year, i.topic, i.note].join(' ').toLowerCase().includes(q));
   const card = i => h('button', { className: 'item', onclick: () => detail(i) }, h('b', {}, i.title),
     i.summary && h('em', {}, i.summary), h('span', {}, [i.authors, i.year, i.read && t('isread'), !i.mime && t('noPdf'), i.noAi && '🔒'].filter(Boolean).join(' · ')));
+  if (tab === 'slides') { extra('present').then(() => { if (body.isConnected) Present.gallery(body, list, detail); }, e => say(explain(e))); return; }
   if (tab !== 'papers') {
     body.replaceChildren(list.length ? h('div', { className: 'grid' }, ...list.map(card)) : h('p', { className: 'mute' }, t('none')));
     return;
@@ -419,7 +432,7 @@ function folder(body, list, q) {
   const go = (k, text) => h('button', { onclick: () => { cur = k; draw(); } }, text);
   const parts = [];
   if (!q) {
-    parts.push(h('nav', { className: 'crumbs' }, go(null, '← ' + t('papers')), ...trail(cur).slice(0, -1).map(k => go(k, label(k))), h('b', {}, label(cur))));
+    parts.push(h('nav', { className: 'crumbs' }, go(null, t('home')), ...trail(cur).slice(0, -1).map(k => go(k, label(k))), h('b', {}, label(cur))));
     let armed = false;
     parts.push(h('div', { className: 'tools' },
       cur && mayEdit && h('button', { onclick: () => ask(t('dirAsk'), '', name => {
@@ -610,7 +623,7 @@ function settings(main) {
       scrollTo(0, 0);
     };
     return h('div', { className: 'member' }, email ? h('b', {}, email) : mail, h('div', { className: 'row' },
-      ...['thesis', 'papers', 'slides'].map(s => h('label', {}, t(s), sel[s] = h('select', {},
+      ...['thesis', 'papers', 'slides', 'english'].map(s => h('label', {}, t(s), sel[s] = h('select', {},
         ...['', 'view', 'edit'].map(r => h('option', { value: r, selected: (roles[s] || '') === r }, t('r' + (r || '0')))))))),
       h('div', { className: 'row' }, h('button', { className: 'primary', onclick: () => send(Object.fromEntries(Object.entries(sel).map(([s, e]) => [s, e.value]))) }, t('save')),
         email && h('button', { onclick: () => invite(email) }, t('invite')),

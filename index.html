@@ -21,12 +21,14 @@ a{padding:5px;text-align:center;color:inherit}
 <script src="config.js"></script>
 <script>
 if (/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(APP_URL)) {
-  const f = document.createElement('iframe'); f.src = APP_URL; f.title = 'Ilmiy kutubxona';
+  const f = document.createElement('iframe'); f.src = APP_URL; f.title = 'Ilmiy kutubxona'; f.allow = 'fullscreen; autoplay; clipboard-write';
   const a = document.createElement('a'); a.href = APP_URL; a.target = '_blank'; a.rel = 'noopener';
   a.textContent = 'Ochilmadimi? / Not loading? ↗';
   addEventListener('message', e => {
     if (!e.origin.endsWith('.googleusercontent.com')) return;
     if (e.data === 'reload') location.reload();
+    if (e.data === 'full' && f.requestFullscreen) f.requestFullscreen().catch(() => {});
+    if (e.data === 'window' && document.fullscreenElement) document.exitFullscreen();
     if (e.data && /^#[0-9a-f]{6}$/.test(e.data.color)) document.querySelector('meta[name=theme-color]').content = e.data.color;
   });
   document.body.append(f, a);
