@@ -126,13 +126,15 @@ function places() {
 // Folder tree. A, B, C are the roots; others are {id, name, parent}. A deleted one stays as {gone} so its contents fall to the parent.
 const nodes = () => (docs.folders.data && docs.folders.data.list) || [];
 const node = k => nodes().find(x => x.id === k);
-const kids = k => nodes().filter(x => !x.gone && x.id !== k && home(x.parent) === k);
+// A type folder inside a folder of the same type says nothing new, so it counts as deleted.
+const gone = n => n.gone || !!n.kind && (node(n.parent) || {}).kind === n.kind;
+const kids = k => nodes().filter(x => !gone(x) && x.id !== k && home(x.parent) === k);
 function home(k) {
   for (let i = 0; i < 50; i++) {
     if (DIRS.includes(k)) return k;
     const n = node(k);
     if (!n) return '';
-    if (!n.gone) return k;
+    if (!gone(n)) return k;
     k = n.parent;
   }
   return '';
@@ -415,7 +417,7 @@ function folder(body, list, q) {
         const id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), parent = cur;
         saveDoc('folders', d => ({ ...d, list: [...(d.list || []), { id, name, parent }] })); draw();
       }) }, t('newDir')),
-      cur && mayEdit && here.some(i => kind(i) !== 'paper') && h('button', { onclick: () => byType(cur, here) }, '🗂 ' + t('sort')),
+      cur && mayEdit && sortable(cur, here) && h('button', { onclick: () => byType(cur, here) }, '🗂 ' + t('sort')),
       cur && (root ? S.owner && isNew() : mayEdit) && h('button', { onclick: () => ask(t('dirAsk'), label(cur), name => {
         const id = cur;
         if (root) { S.prefs = { ...S.prefs, dirs: { ...(S.prefs || {}).dirs, [id]: name } }; run(t('saving'), async () => { S.prefs = await call('setPrefs', S.prefs); }); }
@@ -442,6 +444,11 @@ function folder(body, list, q) {
   body.replaceChildren(...parts);
 }
 
+// Sorting makes sense when types are mixed, or when there is already a folder waiting for one of them.
+function sortable(k, items) {
+  const types = new Set(items.map(kind).filter(x => x !== 'paper'));
+  return !(node(k) || {}).kind && (types.size > 1 || kids(k).some(n => types.has(n.kind)));
+}
 // Put the articles lying in a folder into one subfolder per type, making those that are missing.
 function byType(k, items) {
   const to = {}, add = [];
