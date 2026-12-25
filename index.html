@@ -11,7 +11,8 @@
 <style>
 html,body{margin:0;height:100%}
 body{display:flex;flex-direction:column;height:100dvh;font:13px system-ui,sans-serif;background:#f5f3ee;color:#6b6f76}
-iframe{flex:1;border:0;width:100%}
+body::before{content:'…';position:absolute;top:40%;width:100%;text-align:center;font-size:40px}
+iframe{position:relative;flex:1;border:0;width:100%}
 a{padding:5px;text-align:center;color:inherit}
 @media(prefers-color-scheme:dark){body{background:#17181a;color:#9a9ea5}}
 </style>
@@ -24,7 +25,9 @@ if (/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(APP_URL)) {
   const a = document.createElement('a'); a.href = APP_URL; a.target = '_blank'; a.rel = 'noopener';
   a.textContent = 'Ochilmadimi? / Not loading? ↗';
   addEventListener('message', e => {
-    if (e.data === 'reload' && e.origin.endsWith('.googleusercontent.com')) location.reload();
+    if (!e.origin.endsWith('.googleusercontent.com')) return;
+    if (e.data === 'reload') location.reload();
+    if (e.data && /^#[0-9a-f]{6}$/.test(e.data.color)) document.querySelector('meta[name=theme-color]').content = e.data.color;
   });
   document.body.append(f, a);
 } else document.body.append('Sozlanmoqda / Setup in progress');

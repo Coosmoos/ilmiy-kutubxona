@@ -41,6 +41,7 @@ function boot() {
   const me = me_(), roles = roles_(me), owner = isOwner_(me), lists = {};
   for (const s of SECTIONS) if (roles[s]) lists[s] = read_(s);
   return {
+    v: 2, prefs: JSON.parse(props_().getProperty('PREFS') || '{}'),
     me: me, owner: owner, roles: roles, lists: lists,
     title: roles.thesis || roles.papers ? props_().getProperty('THESIS') || '' : '',
     members: owner ? members_() : null,
@@ -48,18 +49,21 @@ function boot() {
   };
 }
 
-function upload(section, name, mime, base64) {
+// opts.topic files it in a folder; opts.ref attaches the file to a reference that has none yet.
+function upload(section, name, mime, base64, opts) {
   access_(section, true);
   const bytes = Utilities.base64Decode(base64);
   if (bytes.length > MAX_UPLOAD) throw new Error('TOO_BIG');
   const file = DriveApp.getFolderById(props_().getProperty('DIR_' + section))
     .createFile(Utilities.newBlob(bytes, mime, String(name).slice(0, 200)));
   try {
-    return change_(section, list => list.push({
-      id: file.getId(), title: String(name).replace(/\.[^.]+$/, '').replace(/_/g, ' ').slice(0, 300),
-      mime: mime, authors: '', year: '', topic: '', note: '', summary: '', read: false, noAi: false,
-      added: new Date().toISOString()
-    }));
+    return change_(section, list => {
+      if (opts && opts.ref) {
+        const it = find_(list, opts.ref);
+        if (it.mime) throw new Error('NOT_FOUND');
+        it.id = file.getId(); it.mime = mime;
+      } else list.push(item_({ title: String(name).replace(/\.[^.]+$/, '').replace(/_/g, ' '), topic: opts && opts.topic }, file.getId(), mime));
+    });
   } catch (e) { file.setTrashed(true); throw e; }
 }
 
@@ -76,7 +80,7 @@ function removeItem(section, id) {
   access_(section, true);
   return change_(section, list => {
     const it = find_(list, id);
-    DriveApp.getFileById(id).setTrashed(true);
+    if (it.mime) DriveApp.getFileById(id).setTrashed(true);
     list.splice(list.indexOf(it), 1);
   });
 }
@@ -105,6 +109,35 @@ function summarize(section, id, lang) {
   const text = ((cand && cand.content && cand.content.parts) || []).map(x => x.text || '').join('').trim();
   if (!text) throw new Error('GEMINI empty');
   return change_(section, list => { find_(list, id).summary = text; });
+}
+
+// Takes in references left in the articles folder as _import.json, once, and skips ones already listed.
+function importRefs() {
+  ownerOnly_();
+  const files = DriveApp.getFolderById(props_().getProperty('DIR_papers')).getFilesByName('_import.json');
+  let list = null;
+  while (files.hasNext()) {
+    const file = files.next(), refs = JSON.parse(file.getBlob().getDataAsString('UTF-8'));
+    list = change_('papers', all => {
+      const key = x => x.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), seen = new Set(all.map(key));
+      for (const ref of refs) {
+        const it = item_(ref, 'ref-' + Utilities.getUuid(), '');
+        if (!seen.has(key(it))) { seen.add(key(it)); all.push(it); }
+      }
+    });
+    file.setTrashed(true);
+  }
+  return list;
+}
+
+// prefs: {dirs: {A, B, C}, color}
+function setPrefs(prefs) {
+  ownerOnly_();
+  const dirs = {};
+  for (const k of ['A', 'B', 'C']) dirs[k] = String((prefs.dirs || {})[k] || '').trim().slice(0, 80);
+  const clean = { dirs: dirs, color: String(prefs.color || '').replace(/[^a-z]/g, '').slice(0, 20) };
+  props_().setProperty('PREFS', JSON.stringify(clean));
+  return clean;
 }
 
 function setTitle(title) {
@@ -164,6 +197,12 @@ function change_(section, fn) {
     DriveApp.getFileById(props_().getProperty('IDX_' + section)).setContent(JSON.stringify(list));
     return list;
   } finally { lock.releaseLock(); }
+}
+function item_(x, id, mime) {
+  const t = (v, n) => String(v || '').slice(0, n);
+  return { id: id, mime: mime, title: t(x.title, 300), authors: t(x.authors, 500), year: t(x.year, 10), topic: t(x.topic, 80),
+    note: t(x.note, 5000), link: /^https:\/\//.test(x.link) ? t(x.link, 500) : '', summary: '',
+    read: x.read === true, noAi: x.noAi === true, added: new Date().toISOString() };
 }
 function find_(list, id) {
   const it = list.find(x => x.id === id);

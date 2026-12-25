@@ -55,10 +55,20 @@ const L = {
   NO_AI: ['Bu fayl maxfiy deb belgilangan.', 'This file is marked confidential.', 'Файл отмечен как конфиденциальный.', '기밀로 표시된 파일입니다.'],
   PDF_ONLY: ['Qisqacha mazmun faqat PDF uchun.', 'Summaries work for PDF only.', 'Только для PDF.', 'PDF만 요약할 수 있습니다.'],
   BAD_EMAIL: ['Gmail manzilini tekshiring.', 'Check the email address.', 'Проверьте адрес.', '이메일 주소를 확인하세요.'],
+  saving: ['Saqlanmoqda…', 'Saving…', 'Сохранение…', '저장 중…'],
+  noPdf: ['PDF yo\'q', 'no PDF', 'нет PDF', 'PDF 없음'],
+  page: ['Maqola sahifasi ↗', 'Article page ↗', 'Страница статьи ↗', '논문 페이지 ↗'],
+  attach: ['PDF biriktirish', 'Attach PDF', 'Прикрепить PDF', 'PDF 첨부'],
+  rename: ['✏️ Nomini o\'zgartirish', '✏️ Rename', '✏️ Переименовать', '✏️ 이름 바꾸기'],
+  dirs: ['Papka nomlari', 'Folder names', 'Названия папок', '폴더 이름'],
+  color: ['Dastur rangi', 'App color', 'Цвет приложения', '앱 색상'],
+  old: ['Yangi imkoniyatlar uchun Apps Script\'dagi Code.gs ni yangilang.', 'Update Code.gs in Apps Script to get the new features.', 'Обновите Code.gs в Apps Script, чтобы получить новые функции.', '새 기능을 쓰려면 Apps Script의 Code.gs를 업데이트하세요.'],
   error: ['Xato: ', 'Error: ', 'Ошибка: ', '오류: ']
 };
 const LANGS = { uz: 'O\'zbek', en: 'English', ru: 'Русский', ko: '한국어' };
 const DIRS = ['A', 'B', 'C'];
+const COLORS = { brown: ['#8a4b2a', '#d58a62'], blue: ['#1f5f8b', '#74b4dd'], teal: ['#17666b', '#6cc0c4'], green: ['#2f6b45', '#7fc097'], purple: ['#5b4a9c', '#b0a3ec'], red: ['#98303d', '#e58c96'] };
+const SHELL = 'https://coosmoos.github.io';
 const MAX = 25 * 1024 * 1024;
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -66,7 +76,9 @@ const store = {
 };
 let lang = LANGS[store.get('lang')] ? store.get('lang') : 'uz';
 const shut = new Set();
-let S = null, tab = 'papers', query = '', busy = false;
+let S = null, tab = 'papers', query = '', waiting = 0, rev = 0, line = Promise.resolve(), folded = false;
+const isNew = () => S.v >= 2;
+const dirName = k => (k && S.prefs && S.prefs.dirs && S.prefs.dirs[k]) || t('dir' + k);
 const t = k => L[k][Object.keys(LANGS).indexOf(lang)];
 const root = document.documentElement;
 if (store.get('theme')) root.dataset.theme = store.get('theme');
@@ -83,16 +95,48 @@ const explain = e => {
   const code = Object.keys(L).find(k => /^[A-Z_]+$/.test(k) && String(e.message).includes(k));
   return code ? t(code) : t('error') + e.message;
 };
+// Changes go to the server one after another, so answers can't overtake each other.
+function queue(work) {
+  waiting++; rev++;
+  const p = line.then(work).finally(() => { waiting--; });
+  line = p.catch(() => {});
+  return p;
+}
 async function run(message, work) {
-  if (busy) return false;
-  busy = true; say(message);
-  try { await work(); draw(); say(t('done')); return true; }
+  say(message);
+  try { await queue(work); draw(); say(t('done')); return true; }
   catch (e) { draw(); say(explain(e)); return false; }
-  finally { busy = false; }
+}
+// Show a change at once, then save it. If saving fails, go back to what the server has.
+function edit(section, local, fn, ...args) {
+  local(S.lists[section]); draw(); say(t('saving'));
+  queue(() => call(fn, section, ...args)).then(
+    list => { if (!waiting) { S.lists[section] = list; draw(); say(t('done')); } },
+    async e => { await load().catch(() => {}); draw(); say(explain(e)); });
+}
+async function load() {
+  const at = rev, fresh = await call('boot');
+  if (at !== rev && S) return;
+  const changed = JSON.stringify(fresh) !== JSON.stringify(S);
+  S = fresh;
+  if (changed) draw();
+  if (!Object.values(S.roles).some(Boolean)) { store.set('S', ''); say(t('NO_ACCESS')); return; }
+  say(S.owner && !isNew() ? t('old') : '');
+  if (S.owner && isNew()) {
+    const list = await call('importRefs');
+    if (list && !waiting) { S.lists.papers = list; draw(); }
+  }
+}
+function paint() {
+  const [light, dark] = COLORS[S.prefs && S.prefs.color] || COLORS.brown;
+  root.style.setProperty('--al', light); root.style.setProperty('--ad', dark);
+  window.top.postMessage({ color: light }, SHELL);
 }
 
 function draw() {
-  root.lang = lang;
+  root.lang = lang; paint();
+  store.set('S', JSON.stringify({ ...S, members: {} }));
+  const y = scrollY;
   const tabs = ['papers', 'thesis', 'slides'].filter(s => S.roles[s]);
   if (tab !== 'settings' && !tabs.includes(tab)) tab = tabs[0] || 'settings';
   const old = document.getElementById('status');
@@ -106,17 +150,17 @@ function draw() {
     h('nav', {}, ...[...tabs, 'settings'].map(s =>
       h('button', { 'aria-current': String(s === tab), onclick: () => { tab = s; query = ''; draw(); } }, t(s)))),
     h('div', { id: 'status', role: 'status' }, old ? old.textContent : ''), main);
-  if (tab === 'settings') return settings(main);
+  if (tab === 'settings') { settings(main); scrollTo(0, y); return; }
   const body = h('div');
   main.append(h('div', { className: 'bar' },
     h('input', { type: 'search', placeholder: t('search'), ariaLabel: t('search'), value: query, oninput: e => { query = e.target.value; files(body); } }),
     S.roles[tab] === 'edit' && h('button', { className: 'primary', onclick: () => pick('') }, t('add'))), body);
-  files(body);
+  files(body); scrollTo(0, y);
 }
 function refresh() {
   // The outer page reloads everything; opened without it, only the data is refreshed.
-  window.top.postMessage('reload', 'https://coosmoos.github.io');
-  run(t('loading'), async () => { S = await call('boot'); });
+  window.top.postMessage('reload', SHELL);
+  say(t('loading')); load().catch(e => say(explain(e)));
 }
 function flip() {
   const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches;
@@ -127,20 +171,22 @@ function files(body) {
   const all = S.lists[tab], q = query.trim().toLowerCase();
   const list = all.filter(i => !q || [i.title, i.authors, i.year, i.topic, i.note].join(' ').toLowerCase().includes(q));
   const card = i => h('button', { className: 'item', onclick: () => detail(i) }, h('b', {}, i.title),
-    i.summary && h('em', {}, i.summary), h('span', {}, [i.authors, i.year, i.read && t('isread'), i.noAi && '🔒'].filter(Boolean).join(' · ')));
+    i.summary && h('em', {}, i.summary), h('span', {}, [i.authors, i.year, i.read && t('isread'), !i.mime && t('noPdf'), i.noAi && '🔒'].filter(Boolean).join(' · ')));
   if (tab !== 'papers') {
     body.replaceChildren(list.length ? h('div', { className: 'grid' }, ...list.map(card)) : h('p', { className: 'mute' }, t('none')));
     return;
   }
   const sides = [h('div', { className: 'side' }), h('div', { className: 'side' })];
+  if (!folded && all.length > 12) { folded = true; [...DIRS, ''].forEach(k => shut.add(k)); }
   const dirOf = i => DIRS.includes(i.topic) ? i.topic : '';
   [...DIRS, ''].forEach((k, n) => {
     const inside = list.filter(i => dirOf(i) === k);
     if (!k && !inside.length) return;
-    sides[n >> 1].append(h('details', { className: 'group', open: !shut.has(k), ontoggle: e => { e.target.open ? shut.delete(k) : shut.add(k); wires(); } },
-      h('summary', {}, `📁 ${t('dir' + k)} (${inside.length})`),
+    sides[n >> 1].append(h('details', { className: 'group', open: !shut.has(k) || !!q, ontoggle: e => { if (!q) e.target.open ? shut.delete(k) : shut.add(k); wires(); } },
+      h('summary', {}, `📁 ${dirName(k)} (${inside.length})`),
       ...inside.map(card), !inside.length && h('p', { className: 'mute' }, t('none')),
-      k && S.roles[tab] === 'edit' && h('button', { className: 'small', onclick: () => pick(k) }, '+ ' + t('addto'))));
+      k && S.roles[tab] === 'edit' && h('button', { className: 'small', onclick: () => pick(k) }, '+ ' + t('addto')),
+      k && S.owner && isNew() && h('button', { className: 'small', onclick: () => { tab = 'settings'; draw(); } }, t('rename'))));
   });
   const center = h('div', { className: 'center' }, h('small', {}, t('mine')), h('h2', {}, S.title || t('notitle')),
     h('p', {}, t('count').replace('{n}', all.length).replace('{r}', all.filter(i => i.read).length)));
@@ -149,7 +195,7 @@ function files(body) {
   body.replaceChildren(map);
   const wires = () => {
     const m = map.getBoundingClientRect(), c = center.getBoundingClientRect();
-    svg.replaceChildren(...[...map.querySelectorAll('.group[open] .item')].map(b => {
+    svg.replaceChildren(...[...map.querySelectorAll('.group[open] .item, .group:not([open]) > summary')].map(b => {
       const r = b.getBoundingClientRect(), left = r.left < c.left;
       const x1 = (left ? c.left : c.right) - m.left, y1 = c.top + c.height / 2 - m.top;
       const x2 = (left ? r.right : r.left) - m.left, y2 = r.top + r.height / 2 - m.top, mx = (x1 + x2) / 2;
@@ -161,17 +207,17 @@ function files(body) {
   new ResizeObserver(wires).observe(map);
 }
 
-function pick(dir) {
+function pick(dir, ref) {
   const section = tab;
-  h('input', { type: 'file', multiple: true, accept: '.pdf,.ppt,.pptx,.doc,.docx', onchange: async e => {
+  h('input', { type: 'file', multiple: !ref, accept: '.pdf,.ppt,.pptx,.doc,.docx', onchange: async e => {
     const failed = [];
     for (const f of [...e.target.files]) {
       const ok = await run(t('uploading') + f.name, async () => {
         if (f.size > MAX) throw new Error('TOO_BIG');
         const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = () => no(r.error); r.readAsDataURL(f); });
         const mime = /\.pdf$/i.test(f.name) ? 'application/pdf' : f.type || 'application/octet-stream';
-        S.lists[section] = await call('upload', section, f.name, mime, data);
-        if (dir) S.lists[section] = await call('saveItem', section, S.lists[section].at(-1).id, { topic: dir });
+        S.lists[section] = await call('upload', section, f.name, mime, data, { topic: dir, ref: ref && ref.id });
+        if (dir && !isNew()) S.lists[section] = await call('saveItem', section, S.lists[section].at(-1).id, { topic: dir });
       });
       if (!ok) failed.push(f.name + ' — ' + document.getElementById('status').textContent);
     }
@@ -185,23 +231,24 @@ function detail(i) {
   const field = (k, el) => (f[k] = el, h('label', {}, t('f' + k), el));
   const check = (k, label) => h('label', {}, f[k] = h('input', { type: 'checkbox', checked: i[k] }), ' ' + label);
   const text = h('div', { className: 'summary' }, i.summary || t('nosum'));
-  const folder = section === 'papers' && canEdit && h('label', {}, t('ftopic'), h('select', { onchange: async e => {
-    e.target.disabled = true;
-    try { S.lists[section] = await call('saveItem', section, i.id, { topic: e.target.value }); d.close(); draw(); say(t('done')); }
-    catch (err) { text.textContent = explain(err); e.target.disabled = false; }
-  } }, ...['', ...DIRS].map(k => h('option', { value: k, selected: k === (DIRS.includes(i.topic) ? i.topic : '') }, t('dir' + k)))));
+  const folder = section === 'papers' && canEdit && h('label', {}, t('ftopic'), h('select', { onchange: e => {
+    const topic = e.target.value; d.close();
+    edit(section, l => { (l.find(x => x.id === i.id) || i).topic = topic; }, 'saveItem', i.id, { topic });
+  } }, ...['', ...DIRS].map(k => h('option', { value: k, selected: k === (DIRS.includes(i.topic) ? i.topic : '') }, dirName(k)))));
   let armed = false;
   d.append(h('h2', {}, i.title), text, folder || '', h('div', { className: 'row' },
-    h('a', { className: 'btn primary', target: '_blank', rel: 'noopener', href: `https://drive.google.com/file/d/${encodeURIComponent(i.id)}/view?authuser=${encodeURIComponent(S.me)}` }, t('open')),
+    !i.mime && /^https:\/\//.test(i.link) && h('a', { className: 'btn', target: '_blank', rel: 'noopener', href: i.link }, t('page')),
+    !i.mime && canEdit && h('button', { className: 'primary', onclick: () => { d.close(); pick('', i); } }, t('attach')),
+    i.mime && h('a', { className: 'btn primary', target: '_blank', rel: 'noopener', href: `https://drive.google.com/file/d/${encodeURIComponent(i.id)}/view?authuser=${encodeURIComponent(S.me)}` }, t('open')),
     canEdit && !i.noAi && i.mime === 'application/pdf' && h('button', { onclick: async e => {
       e.target.disabled = true; text.textContent = t('working');
-      try { S.lists[section] = await call('summarize', section, i.id, lang); i = S.lists[section].find(x => x.id === i.id); text.textContent = i.summary; draw(); }
+      try { const got = (await call('summarize', section, i.id, lang)).find(x => x.id === i.id); i.summary = got.summary; (S.lists[section].find(x => x.id === i.id) || {}).summary = got.summary; text.textContent = i.summary; draw(); }
       catch (err) { text.textContent = explain(err); }
       e.target.disabled = false;
     } }, t('sum')),
     canEdit && h('button', { onclick: e => {
       if (!armed) { armed = true; e.target.textContent = t('sure'); return; }
-      d.close(); run(t('loading'), async () => { S.lists[section] = await call('removeItem', section, i.id); });
+      d.close(); edit(section, l => { S.lists[section] = l.filter(x => x.id !== i.id); }, 'removeItem', i.id);
     } }, t('del')),
     h('button', { onclick: () => d.close() }, t('close'))));
   if (canEdit) d.append(h('details', {}, h('summary', {}, t('edit')),
@@ -212,7 +259,7 @@ function detail(i) {
       h('button', { className: 'primary', onclick: () => {
         const data = {}; for (const k in f) data[k] = f[k].type === 'checkbox' ? f[k].checked : f[k].value.trim();
         data.title ||= i.title; d.close();
-        run(t('loading'), async () => { S.lists[section] = await call('saveItem', section, i.id, data); });
+        edit(section, () => { Object.assign(S.lists[section].find(x => x.id === i.id) || {}, data); }, 'saveItem', i.id, data);
       } }, t('save')))));
   else if (i.note) d.append(h('p', { className: 'mute' }, i.note));
   document.body.append(d); d.showModal();
@@ -225,6 +272,17 @@ function settings(main) {
   const title = h('textarea', { rows: 3, value: S.title });
   main.append(h('div', { className: 'panel' }, h('label', {}, t('ttitle'), title), h('div', { className: 'row' },
     h('button', { className: 'primary', onclick: () => { const v = title.value.trim(); run(t('loading'), async () => { await call('setTitle', v); S.title = v; }); } }, t('save')))));
+  if (isNew()) {
+    const now = S.prefs || {}, name = {};
+    const save = p => { S.prefs = { ...now, ...p }; draw(); run(t('saving'), async () => { S.prefs = await call('setPrefs', S.prefs); }); };
+    main.append(h('div', { className: 'panel' }, h('h3', {}, t('dirs')),
+      ...DIRS.map(k => h('label', {}, t('dir' + k), name[k] = h('input', { maxLength: 80, placeholder: t('dir' + k), value: (now.dirs || {})[k] || '' }))),
+      h('div', { className: 'row' }, h('button', { className: 'primary', onclick: () => save({ dirs: Object.fromEntries(DIRS.map(k => [k, name[k].value.trim()])) }) }, t('save')))),
+    h('div', { className: 'panel' }, h('h3', {}, t('color')), h('div', { className: 'row' }, ...Object.entries(COLORS).map(([k, c]) => {
+      const b = h('button', { className: 'swatch', ariaLabel: k, 'aria-pressed': String(k === (now.color || 'brown')), onclick: () => save({ color: k }) });
+      b.style.background = c[0]; return b;
+    }))));
+  }
   const box = h('div', { className: 'panel' }, h('h3', {}, t('members')), h('p', { className: 'mute' }, t('hint')));
   const member = (email, roles) => {
     const sel = {}, mail = email ? null : h('input', { type: 'email', placeholder: 'name@gmail.com', ariaLabel: 'Gmail' });
@@ -239,5 +297,11 @@ function settings(main) {
   main.append(box);
 }
 
-document.getElementById('app').append(h('p', { id: 'status' }, t('loading')));
-call('boot').then(s => { S = s; draw(); say(Object.values(s.roles).some(Boolean) ? '' : t('NO_ACCESS')); }, e => say(explain(e)));
+// Start from what this browser saw last time, then bring in the current state.
+try { S = JSON.parse(store.get('S')); } catch {}
+if (S && S.roles && S.lists) draw(); else { S = null; document.getElementById('app').append(h('p', { id: 'status' })); }
+say(t('loading'));
+load().catch(e => {
+  if (String(e.message).includes('NO_ACCESS')) { store.set('S', ''); document.getElementById('app').replaceChildren(h('p', { id: 'status' })); }
+  say(explain(e));
+});
