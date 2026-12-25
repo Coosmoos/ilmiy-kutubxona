@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Ilmiy kutubxona</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<meta name="theme-color" content="#8a4b2a">
+<style>
+html,body{margin:0;height:100%}
+body{display:flex;flex-direction:column;height:100dvh;font:13px system-ui,sans-serif;background:#f5f3ee;color:#6b6f76}
+iframe{flex:1;border:0;width:100%}
+a{padding:5px;text-align:center;color:inherit}
+@media(prefers-color-scheme:dark){body{background:#17181a;color:#9a9ea5}}
+</style>
+</head>
+<body>
+<script src="config.js"></script>
+<script>
+if (/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(APP_URL)) {
+  const f = document.createElement('iframe'); f.src = APP_URL; f.title = 'Ilmiy kutubxona';
+  const a = document.createElement('a'); a.href = APP_URL; a.target = '_blank'; a.rel = 'noopener';
+  a.textContent = 'Ochilmadimi? / Not loading? ↗';
+  document.body.append(f, a);
+} else document.body.append('Sozlanmoqda / Setup in progress');
+</script>
+</body>
+</html>
