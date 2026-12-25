@@ -61,6 +61,8 @@ const L = {
   attach: ['PDF biriktirish', 'Attach PDF', 'Прикрепить PDF', 'PDF 첨부'],
   rename: ['✏️ Nomini o\'zgartirish', '✏️ Rename', '✏️ Переименовать', '✏️ 이름 바꾸기'],
   move: ['Surib joyini o\'zgartiring', 'Drag to move', 'Перетащите, чтобы переместить', '끌어서 이동'],
+  sort: ['Turiga qarab ajratish', 'Sort by type', 'Разложить по типам', '유형별로 정리'],
+  aboutWait: ['Tavsif yuklanmoqda…', 'Loading description…', 'Описание загружается…', '설명 불러오는 중…'],
   newDir: ['+ Yangi papka', '+ New folder', '+ Новая папка', '+ 새 폴더'],
   dirAsk: ['Papka nomi', 'Folder name', 'Название папки', '폴더 이름'],
   emptyShelf: ['Bo\'sh javon', 'Empty shelf', 'Пустая полка', '빈 책장'],
@@ -68,7 +70,7 @@ const L = {
   ftype: ['Turi', 'Type', 'Тип', '유형'],
   k_review: ['Sharh', 'Review', 'Обзор', '리뷰'],
   k_lab: ['Tajriba', 'Experiment', 'Эксперимент', '실험'],
-  k_ml: ['AI va model', 'AI and models', 'ИИ и модели', 'AI·모델'],
+  k_ml: ['Mashinaviy o\'rganish', 'Machine learning', 'Машинное обучение', '머신러닝'],
   k_std: ['Standart', 'Standard', 'Стандарт', '표준'],
   k_report: ['Hisobot', 'Report', 'Отчёт', '보고서'],
   k_data: ['Ma\'lumotlar', 'Dataset', 'Данные', '데이터'],
@@ -102,13 +104,14 @@ const can = n => S.v >= 3 && S.roles[docs[n].sec] === 'edit';
 function saveDoc(n, change) {
   const d = docs[n];
   d.data = change(d.data || {}); keep(n); say(t('saving'));
+  d.busy = (d.busy || 0) + 1;
   const write = () => call('writeData', d.sec, n, d.data, d.rev).then(v => { d.rev = v; keep(n); });
   queue(() => write().catch(async e => {
     if (!String(e.message).includes('CONFLICT')) throw e;
     const now = await call('readData', d.sec, n);
     d.rev = now.rev; d.data = change(now.data || {});
     return write();
-  })).then(() => say(t('done')), e => say(explain(e)));
+  })).finally(() => { d.busy--; }).then(() => say(t('done')), e => say(explain(e)));
 }
 function places() {
   const all = [...DIRS, ''], home = { left: ['A', 'B'], right: ['C', ''], below: [] }, out = { left: [], right: [], below: [] }, seen = new Set();
@@ -131,7 +134,7 @@ function home(k) {
   }
   return '';
 }
-const label = k => { const n = node(k); return n ? n.name : dirName(k); };
+const label = k => { const n = node(k); return n ? n.name || t('k_' + n.kind) : dirName(k); };
 function trail(k) {
   const out = [k];
   while (node(k) && out.length < 50) out.unshift(k = home(node(k).parent));
@@ -159,7 +162,7 @@ function describe(i) {
   if (i.summary) return i.summary;
   if (lang === 'uz' && about(i).u) return about(i).u;
   const n = (i.note || '').split('\n');
-  return (n.length > 1 ? n.slice(1).join(' ') : n[0]).trim();
+  return (n.length > 1 ? n.slice(1).join(' ') : n[0]).trim() || (S.v >= 3 && !docs.about.data && !docs.about.got ? t('aboutWait') : '');
 }
 // Fixed drawings, one per type; style.css moves them while they are on screen.
 const ART = {
@@ -217,7 +220,22 @@ function edit(section, local, fn, ...args) {
     list => { if (!waiting) { S.lists[section] = list; draw(); say(t('done')); } },
     async e => { await load().catch(() => {}); draw(); say(explain(e)); });
 }
+// Each shared document arrives by itself, so a slow or failed one doesn't hold up the others.
+function loadDocs() {
+  for (const n in docs) {
+    const d = docs[n];
+    if (!(S.v >= 3 && S.roles[d.sec])) continue;
+    const read = () => call('readData', d.sec, n);
+    read().catch(() => new Promise(ok => setTimeout(ok, 1500)).then(read)).then(got => {
+      const news = !d.got; d.got = true;
+      if (d.busy || (got.rev === d.rev && !(news && !d.data))) return;
+      d.rev = got.rev; d.data = got.data; keep(n); draw();
+    }, () => { d.got = true; });
+  }
+}
 async function load() {
+  const early = !!S && S.v >= 3;
+  if (early) loadDocs();
   const at = rev, fresh = await call('boot');
   if (at !== rev && S) return;
   const changed = JSON.stringify(fresh) !== JSON.stringify(S);
@@ -229,12 +247,7 @@ async function load() {
     const list = await call('importRefs');
     if (list && !waiting) { S.lists.papers = list; draw(); }
   }
-  const names = Object.keys(docs).filter(n => S.v >= 3 && S.roles[docs[n].sec]);
-  const got = await Promise.all(names.map(n => call('readData', docs[n].sec, n)));
-  if (waiting) return;
-  let fresher = false;
-  names.forEach((n, x) => { if (got[x].rev !== docs[n].rev) { Object.assign(docs[n], got[x]); keep(n); fresher = true; } });
-  if (fresher) draw();
+  if (!early) loadDocs();
 }
 function paint() {
   const [light, dark] = COLORS[S.prefs && S.prefs.color] || COLORS.brown;
@@ -395,10 +408,11 @@ function folder(body, list, q) {
         const id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), parent = cur;
         saveDoc('folders', d => ({ ...d, list: [...(d.list || []), { id, name, parent }] })); draw();
       }) }, t('newDir')),
+      cur && mayEdit && here.some(i => kind(i) !== 'paper') && h('button', { onclick: () => byType(cur, here) }, '🗂 ' + t('sort')),
       cur && (root ? S.owner && isNew() : mayEdit) && h('button', { onclick: () => ask(t('dirAsk'), label(cur), name => {
         const id = cur;
         if (root) { S.prefs = { ...S.prefs, dirs: { ...(S.prefs || {}).dirs, [id]: name } }; run(t('saving'), async () => { S.prefs = await call('setPrefs', S.prefs); }); }
-        else saveDoc('folders', d => ({ ...d, list: (d.list || []).map(x => x.id === id ? { ...x, name } : x) }));
+        else saveDoc('folders', d => ({ ...d, list: (d.list || []).map(x => x.id === id ? { ...x, name, kind: undefined } : x) }));
         draw();
       }) }, t('rename')),
       cur && !root && mayEdit && h('button', { onclick: e => {
@@ -419,6 +433,25 @@ function folder(body, list, q) {
   }));
   if (!here.length && !(cur && !q && kids(cur).length)) parts.push(h('div', { className: 'shelf empty big' }, h('span', { className: 'books' }, h('i', { className: 'ghost' }), h('i', { className: 'ghost' }), h('i', { className: 'ghost' }), h('span', { className: 'more' }, t(q ? 'none' : 'emptyShelf')))));
   body.replaceChildren(...parts);
+}
+
+// Put the articles lying in a folder into one subfolder per type, making those that are missing.
+function byType(k, items) {
+  const to = {}, add = [];
+  for (const x of ['ml', 'lab', 'review', 'std', 'report', 'data']) {
+    if (!items.some(i => kind(i) === x)) continue;
+    const old = kids(k).find(n => n.kind === x);
+    to[x] = old ? old.id : 'k' + x + Date.now().toString(36);
+    if (!old) add.push({ id: to[x], name: '', kind: x, parent: k });
+  }
+  if (add.length) saveDoc('folders', d => ({ ...d, list: [...(d.list || []), ...add] }));
+  const moves = items.filter(i => to[kind(i)]).map(i => [i.id, to[kind(i)]]);
+  let left = moves.length;
+  for (const [id, topic] of moves) (S.lists.papers.find(x => x.id === id) || {}).topic = topic;
+  draw();
+  for (const [id, topic] of moves) queue(() => call('saveItem', 'papers', id, { topic })).then(
+    list => { left--; if (!waiting) { S.lists.papers = list; draw(); } say(left ? `${t('saving')} ${moves.length - left}/${moves.length}` : t('done')); },
+    async e => { if (!--left || !waiting) await load().catch(() => {}); draw(); say(explain(e)); });
 }
 
 function ask(title, value, use) {
