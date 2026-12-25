@@ -61,6 +61,18 @@ const L = {
   attach: ['PDF biriktirish', 'Attach PDF', 'Прикрепить PDF', 'PDF 첨부'],
   rename: ['✏️ Nomini o\'zgartirish', '✏️ Rename', '✏️ Переименовать', '✏️ 이름 바꾸기'],
   move: ['Surib joyini o\'zgartiring', 'Drag to move', 'Перетащите, чтобы переместить', '끌어서 이동'],
+  newDir: ['+ Yangi papka', '+ New folder', '+ Новая папка', '+ 새 폴더'],
+  dirAsk: ['Papka nomi', 'Folder name', 'Название папки', '폴더 이름'],
+  emptyShelf: ['Bo\'sh javon', 'Empty shelf', 'Пустая полка', '빈 책장'],
+  moved: ['Papka o\'chirildi, ichidagilar yuqori papkaga o\'tdi.', 'Folder deleted, its contents moved up one level.', 'Папка удалена, содержимое перенесено на уровень выше.', '폴더를 삭제하고 내용은 상위 폴더로 옮겼습니다.'],
+  ftype: ['Turi', 'Type', 'Тип', '유형'],
+  k_review: ['Sharh', 'Review', 'Обзор', '리뷰'],
+  k_lab: ['Tajriba', 'Experiment', 'Эксперимент', '실험'],
+  k_ml: ['AI va model', 'AI and models', 'ИИ и модели', 'AI·모델'],
+  k_std: ['Standart', 'Standard', 'Стандарт', '표준'],
+  k_report: ['Hisobot', 'Report', 'Отчёт', '보고서'],
+  k_data: ['Ma\'lumotlar', 'Dataset', 'Данные', '데이터'],
+  k_paper: ['Maqola', 'Article', 'Статья', '논문'],
   dirs: ['Papka nomlari', 'Folder names', 'Названия папок', '폴더 이름'],
   color: ['Dastur rangi', 'App color', 'Цвет приложения', '앱 색상'],
   old: ['Yangi imkoniyatlar uchun Apps Script\'dagi Code.gs ni yangilang.', 'Update Code.gs in Apps Script to get the new features.', 'Обновите Code.gs в Apps Script, чтобы получить новые функции.', '새 기능을 쓰려면 Apps Script의 Code.gs를 업데이트하세요.'],
@@ -76,27 +88,98 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch {} }
 };
 let lang = LANGS[store.get('lang')] ? store.get('lang') : 'uz';
-const shut = new Set();
-let S = null, tab = 'papers', query = '', waiting = 0, rev = 0, line = Promise.resolve(), folded = false;
-// Where each folder stands around the thesis: {left: [...], right: [...], below: [...]}.
-let layout = { rev: 0, data: null };
-try { layout = JSON.parse(store.get('layout')) || layout; } catch {}
-const canMove = () => S.v >= 3 && S.roles.notes === 'edit';
+let S = null, tab = 'papers', query = '', waiting = 0, rev = 0, line = Promise.resolve(), cur = null, shown = '';
+// Small shared documents beside the file lists. layout: where folders stand around the thesis.
+// folders: folders inside folders and corrected types. about: short descriptions, only read here.
+const docs = { layout: { sec: 'notes' }, folders: { sec: 'papers' }, about: { sec: 'papers' } };
+for (const n in docs) {
+  let old = null;
+  try { old = JSON.parse(store.get('doc-' + n)); } catch {}
+  docs[n] = { rev: 0, data: null, ...old, sec: docs[n].sec };
+}
+const keep = n => store.set('doc-' + n, JSON.stringify({ rev: docs[n].rev, data: docs[n].data }));
+const can = n => S.v >= 3 && S.roles[docs[n].sec] === 'edit';
+function saveDoc(n, change) {
+  const d = docs[n];
+  d.data = change(d.data || {}); keep(n); say(t('saving'));
+  const write = () => call('writeData', d.sec, n, d.data, d.rev).then(v => { d.rev = v; keep(n); });
+  queue(() => write().catch(async e => {
+    if (!String(e.message).includes('CONFLICT')) throw e;
+    const now = await call('readData', d.sec, n);
+    d.rev = now.rev; d.data = change(now.data || {});
+    return write();
+  })).then(() => say(t('done')), e => say(explain(e)));
+}
 function places() {
   const all = [...DIRS, ''], home = { left: ['A', 'B'], right: ['C', ''], below: [] }, out = { left: [], right: [], below: [] }, seen = new Set();
-  for (const z in out) for (const k of (layout.data && layout.data[z]) || []) if (all.includes(k) && !seen.has(k)) { seen.add(k); out[z].push(k); }
+  for (const z in out) for (const k of (docs.layout.data && docs.layout.data[z]) || []) if (all.includes(k) && !seen.has(k)) { seen.add(k); out[z].push(k); }
   for (const z in home) for (const k of home[z]) if (!seen.has(k)) out[z].push(k);
   return out;
 }
-function saveLayout(data) {
-  layout.data = data; store.set('layout', JSON.stringify(layout)); say(t('saving'));
-  const write = () => call('writeData', 'notes', 'layout', data, layout.rev);
-  queue(() => write().catch(async e => {
-    if (!String(e.message).includes('CONFLICT')) throw e;
-    layout.rev = (await call('readData', 'notes', 'layout')).rev;
-    return write();
-  })).then(n => { layout.rev = n; store.set('layout', JSON.stringify(layout)); say(t('done')); }, e => say(explain(e)));
+
+// Folder tree. A, B, C are the roots; others are {id, name, parent}. A deleted one stays as {gone} so its contents fall to the parent.
+const nodes = () => (docs.folders.data && docs.folders.data.list) || [];
+const node = k => nodes().find(x => x.id === k);
+const kids = k => nodes().filter(x => !x.gone && x.id !== k && home(x.parent) === k);
+function home(k) {
+  for (let i = 0; i < 50; i++) {
+    if (DIRS.includes(k)) return k;
+    const n = node(k);
+    if (!n) return '';
+    if (!n.gone) return k;
+    k = n.parent;
+  }
+  return '';
 }
+const label = k => { const n = node(k); return n ? n.name : dirName(k); };
+function trail(k) {
+  const out = [k];
+  while (node(k) && out.length < 50) out.unshift(k = home(node(k).parent));
+  return out;
+}
+const inside = (list, k) => list.filter(i => trail(home(i.topic)).includes(k));
+
+// What an article is: the user's own choice, the prepared description, or a guess from the title.
+const KINDS = ['review', 'lab', 'ml', 'std', 'report', 'data', 'paper'];
+const key = title => title.toLowerCase().replace(/^\d+\s+/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const about = i => (docs.about.data && docs.about.data[key(i.title)]) || {};
+function kind(i) {
+  const own = docs.folders.data && docs.folders.data.types && docs.folders.data.types[key(i.title)], x = i.title.toLowerCase();
+  if (KINDS.includes(own)) return own;
+  if (KINDS.includes(about(i).k)) return about(i).k;
+  if (/review|state.of.the.art|overview|обзор|sharh/.test(x)) return 'review';
+  if (/database|dataset/.test(x)) return 'data';
+  if (/machine.learning|predict|random forest|neural|ensemble|deep learning/.test(x)) return 'ml';
+  if (/^(en|astm|iso|gost|гост|ks)[ -]?[a-z]?\d/.test(x)) return 'std';
+  if (/report|yearbook|hisobot|отч[её]т/.test(x)) return 'report';
+  if (/synthesis|characteri|effect|influence|experiment|strength|hydration|reactivity|properties/.test(x)) return 'lab';
+  return 'paper';
+}
+function describe(i) {
+  if (i.summary) return i.summary;
+  if (lang === 'uz' && about(i).u) return about(i).u;
+  const n = (i.note || '').split('\n');
+  return (n.length > 1 ? n.slice(1).join(' ') : n[0]).trim();
+}
+// Fixed drawings, one per type; style.css moves them while they are on screen.
+const ART = {
+  review: '<rect class="p1" x="9" y="10" width="20" height="27" rx="2"/><rect class="p2" x="14" y="8" width="20" height="27" rx="2"/><path d="M18 15h12M18 20h12M18 25h8"/><g class="lens"><circle cx="30" cy="30" r="7"/><path d="M35 35l6 6"/></g>',
+  lab: '<path d="M19 7h10M21 7v12L11 37a3 3 0 0 0 3 5h20a3 3 0 0 0 3-5L27 19V7"/><path class="fill" d="M16 30h16l4 8a2 2 0 0 1-2 3H14a2 2 0 0 1-2-3z"/><circle class="b1" cx="20" cy="36" r="2"/><circle class="b2" cx="25" cy="38" r="1.6"/><circle class="b3" cx="29" cy="35" r="2.2"/>',
+  ml: '<path d="M10 14L24 10M10 14L24 24M10 34L24 24M10 34L24 38M24 10L38 24M24 24H38M24 38L38 24"/><circle class="n1" cx="10" cy="14" r="4"/><circle class="n1" cx="10" cy="34" r="4"/><circle class="n2" cx="24" cy="10" r="4"/><circle class="n2" cx="24" cy="24" r="4"/><circle class="n2" cx="24" cy="38" r="4"/><circle class="n3" cx="38" cy="24" r="5"/>',
+  std: '<path d="M12 6h18l7 7v29H12z"/><path d="M18 15h10M18 21h13"/><path class="tick" pathLength="1" d="M17 31l5 5 10-10"/>',
+  report: '<path d="M8 6v35h33"/><rect class="r1" x="13" y="26" width="5" height="13"/><rect class="r2" x="21" y="19" width="5" height="20"/><rect class="r3" x="29" y="12" width="5" height="27"/>',
+  data: '<rect x="8" y="9" width="32" height="30" rx="2"/><path d="M8 17h32M8 24h32M8 31h32M19 9v30"/><g class="cells"><rect class="c1" x="22" y="19" width="14" height="3"/><rect class="c2" x="22" y="26" width="10" height="3"/><rect class="c3" x="22" y="33" width="15" height="3"/></g>',
+  paper: '<path d="M24 13C19 9 12 9 7 11v27c5-2 12-2 17 2 5-4 12-4 17-2V11c-5-2-12-2-17 2z"/><path class="page" d="M24 13c4-4 9-4 13-3v26c-4-1-9-1-13 4z"/>'
+};
+const seen = window.IntersectionObserver && new IntersectionObserver(list => list.forEach(e => e.target.classList.toggle('on', e.isIntersecting)));
+function art(k) {
+  const e = h('span', { className: 'art k-' + k });
+  e.innerHTML = `<svg viewBox="0 0 48 48" aria-hidden="true">${ART[k]}</svg>`;
+  e.append(h('small', {}, t('k_' + k)));
+  if (seen) seen.observe(e);
+  return e;
+}
+
 const isNew = () => S.v >= 2;
 const dirName = k => (k && S.prefs && S.prefs.dirs && S.prefs.dirs[k]) || t('dir' + k);
 const t = k => L[k][Object.keys(LANGS).indexOf(lang)];
@@ -146,10 +229,12 @@ async function load() {
     const list = await call('importRefs');
     if (list && !waiting) { S.lists.papers = list; draw(); }
   }
-  if (canMove()) {
-    const got = await call('readData', 'notes', 'layout');
-    if (!waiting && got.rev !== layout.rev) { layout = got; store.set('layout', JSON.stringify(layout)); draw(); }
-  }
+  const names = Object.keys(docs).filter(n => S.v >= 3 && S.roles[docs[n].sec]);
+  const got = await Promise.all(names.map(n => call('readData', docs[n].sec, n)));
+  if (waiting) return;
+  let fresher = false;
+  names.forEach((n, x) => { if (got[x].rev !== docs[n].rev) { Object.assign(docs[n], got[x]); keep(n); fresher = true; } });
+  if (fresher) draw();
 }
 function paint() {
   const [light, dark] = COLORS[S.prefs && S.prefs.color] || COLORS.brown;
@@ -172,13 +257,13 @@ function draw() {
       h('button', { className: 'desk', onclick: refresh }, '⟳ ' + t('refresh')),
       h('button', { ariaLabel: t('theme'), title: t('theme'), onclick: flip }, '🌓')),
     h('nav', {}, ...[...tabs, 'settings'].map(s =>
-      h('button', { 'aria-current': String(s === tab), onclick: () => { tab = s; query = ''; draw(); } }, t(s)))),
+      h('button', { 'aria-current': String(s === tab), onclick: () => { tab = s; query = ''; cur = null; draw(); } }, t(s)))),
     h('div', { id: 'status', role: 'status' }, old ? old.textContent : ''), main);
   if (tab === 'settings') { settings(main); scrollTo(0, y); return; }
   const body = h('div');
   main.append(h('div', { className: 'bar' },
     h('input', { type: 'search', placeholder: t('search'), ariaLabel: t('search'), value: query, oninput: e => { query = e.target.value; files(body); } }),
-    S.roles[tab] === 'edit' && h('button', { className: 'primary', onclick: () => pick('') }, t('add'))), body);
+    S.roles[tab] === 'edit' && h('button', { className: 'primary', onclick: () => pick(tab === 'papers' && cur || '') }, t('add'))), body);
   files(body); scrollTo(0, y);
 }
 function refresh() {
@@ -200,18 +285,17 @@ function files(body) {
     body.replaceChildren(list.length ? h('div', { className: 'grid' }, ...list.map(card)) : h('p', { className: 'mute' }, t('none')));
     return;
   }
+  if (cur && home(cur) !== cur) cur = home(cur) || null;
+  const view = q ? 'q' : String(cur), first = view !== shown;
+  shown = view;
+  body.className = first ? 'fresh' : '';
+  const scope = cur === null ? list : inside(list, cur);
+  if (q || cur !== null) return folder(body, scope, q);
   const zone = {}, where = places();
   for (const z in where) { zone[z] = h('div', { className: 'side ' + z }); zone[z].dataset.zone = z; }
-  if (!folded && all.length > 12) { folded = true; [...DIRS, ''].forEach(k => shut.add(k)); }
-  const dirOf = i => DIRS.includes(i.topic) ? i.topic : '';
   for (const z in where) for (const k of where[z]) {
-    const inside = list.filter(i => dirOf(i) === k);
-    if (!k && !inside.length) continue;
-    const group = h('details', { className: 'group', open: !shut.has(k) || !!q, ontoggle: e => { if (!q) e.target.open ? shut.delete(k) : shut.add(k); wires(); } },
-      h('summary', {}, h('span', {}, `📁 ${dirName(k)} (${inside.length})`), canMove() && grip(k)),
-      ...inside.map(card), !inside.length && h('p', { className: 'mute' }, t('none')),
-      k && S.roles[tab] === 'edit' && h('button', { className: 'small', onclick: () => pick(k) }, '+ ' + t('addto')),
-      k && S.owner && isNew() && h('button', { className: 'small', onclick: () => { tab = 'settings'; draw(); } }, t('rename')));
+    if (!k && !inside(list, k).length) continue;
+    const group = shelf(k, list, can('layout') && grip(k));
     group.dataset.dir = k;
     zone[z].append(group);
   }
@@ -222,7 +306,7 @@ function files(body) {
   body.replaceChildren(map);
   const wires = () => {
     const m = map.getBoundingClientRect(), c = center.getBoundingClientRect();
-    svg.replaceChildren(...[...map.querySelectorAll('.side:not(.below) .group[open] .item, .side:not(.below) .group:not([open]) > summary, .below summary')].map(b => {
+    svg.replaceChildren(...[...map.querySelectorAll('.group')].map(b => {
       const r = b.getBoundingClientRect(), left = r.left < c.left;
       if (b.closest('.below')) {
         const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -240,11 +324,12 @@ function files(body) {
 
   function done() {
     map.classList.remove('moving'); wires();
-    saveLayout(Object.fromEntries(Object.keys(zone).map(z => [z, [...zone[z].children].map(g => g.dataset.dir)])));
+    const at = Object.fromEntries(Object.keys(zone).map(z => [z, [...zone[z].children].map(g => g.dataset.dir)]));
+    saveDoc('layout', () => at);
   }
   // The handle on a folder: drag it with mouse or finger, or use the arrow keys.
   function grip(k) {
-    const b = h('button', { className: 'grip', title: t('move'), ariaLabel: t('move') + ': ' + dirName(k) }, '⠿');
+    const b = h('button', { className: 'grip', title: t('move'), ariaLabel: t('move') + ': ' + label(k) }, '⠿');
     const group = () => b.closest('.group');
     b.onclick = e => e.preventDefault();
     b.onpointerdown = e => {
@@ -282,6 +367,68 @@ function files(body) {
   }
 }
 
+// A folder as a shelf: one book per article, colored by type. An empty one shows it is empty.
+function shelf(k, list, handle) {
+  const items = inside(list, k), sub = kids(k).length, max = 14;
+  const books = items.slice(0, max).map((i, n) => {
+    const b = h('i', { className: 'book k-' + kind(i), title: i.title }), v = [...i.title].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+    b.style.cssText = `height:${38 + v % 22}px;width:${11 + v % 7}px;--n:${n}`;
+    return b;
+  });
+  const row = items.length ? [...books, items.length > max && h('span', { className: 'more' }, '+' + (items.length - max))]
+    : [h('i', { className: 'ghost' }), h('i', { className: 'ghost' }), h('i', { className: 'ghost' }), h('span', { className: 'more' }, t('emptyShelf'))];
+  return h('div', { className: 'group' }, h('button', { className: 'shelf' + (items.length ? '' : ' empty'), onclick: () => { cur = k; draw(); scrollTo(0, 0); } },
+    h('b', {}, `${label(k)} (${items.length})`, sub ? ` · 📁 ${sub}` : ''), h('span', { className: 'books' }, ...row)), handle);
+}
+
+// Inside a folder (or search results): its shelves, then its articles with what each is about.
+function folder(body, list, q) {
+  const mayEdit = can('folders'), root = DIRS.includes(cur);
+  const here = q ? list : list.filter(i => home(i.topic) === cur);
+  const go = (k, text) => h('button', { onclick: () => { cur = k; draw(); } }, text);
+  const parts = [];
+  if (!q) {
+    parts.push(h('nav', { className: 'crumbs' }, go(null, '← ' + t('papers')), ...trail(cur).slice(0, -1).map(k => go(k, label(k))), h('b', {}, label(cur))));
+    let armed = false;
+    parts.push(h('div', { className: 'tools' },
+      cur && mayEdit && h('button', { onclick: () => ask(t('dirAsk'), '', name => {
+        const id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), parent = cur;
+        saveDoc('folders', d => ({ ...d, list: [...(d.list || []), { id, name, parent }] })); draw();
+      }) }, t('newDir')),
+      cur && (root ? S.owner && isNew() : mayEdit) && h('button', { onclick: () => ask(t('dirAsk'), label(cur), name => {
+        const id = cur;
+        if (root) { S.prefs = { ...S.prefs, dirs: { ...(S.prefs || {}).dirs, [id]: name } }; run(t('saving'), async () => { S.prefs = await call('setPrefs', S.prefs); }); }
+        else saveDoc('folders', d => ({ ...d, list: (d.list || []).map(x => x.id === id ? { ...x, name } : x) }));
+        draw();
+      }) }, t('rename')),
+      cur && !root && mayEdit && h('button', { onclick: e => {
+        if (!armed) { armed = true; e.target.textContent = t('sure'); return; }
+        const id = cur; cur = home(node(id).parent);
+        saveDoc('folders', d => ({ ...d, list: (d.list || []).map(x => x.id === id ? { ...x, gone: true } : x) })); draw(); say(t('moved'));
+      } }, t('del'))));
+    const sub = kids(cur);
+    if (cur && sub.length) parts.push(h('div', { className: 'shelves' }, ...sub.map(x => shelf(x.id, S.lists.papers))));
+  }
+  parts.push(...here.map((i, n) => {
+    const text = describe(i), e = h('button', { className: 'entry', onclick: () => detail(i) }, art(kind(i)), h('span', { className: 'what' }, h('b', {}, i.title),
+      h('small', {}, [i.authors, i.year, i.read && t('isread'), !i.mime && t('noPdf'), i.noAi && '🔒', q && label(home(i.topic))].filter(Boolean).join(' · ')),
+      text && h('span', { className: 'about' }, text),
+      lang === 'uz' && about(i).c && h('span', { className: 'chips' }, ...about(i).c.map(c => h('i', {}, c)))));
+    e.style.setProperty('--n', Math.min(n, 12));
+    return e;
+  }));
+  if (!here.length && !(cur && !q && kids(cur).length)) parts.push(h('div', { className: 'shelf empty big' }, h('span', { className: 'books' }, h('i', { className: 'ghost' }), h('i', { className: 'ghost' }), h('i', { className: 'ghost' }), h('span', { className: 'more' }, t(q ? 'none' : 'emptyShelf')))));
+  body.replaceChildren(...parts);
+}
+
+function ask(title, value, use) {
+  const d = h('dialog', { onclose: () => d.remove() }), f = h('input', { value, maxLength: 80 });
+  const ok = () => { const v = f.value.trim(); d.close(); if (v) use(v); };
+  f.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } };
+  d.append(h('label', {}, title, f), h('div', { className: 'row' }, h('button', { className: 'primary', onclick: ok }, t('save')), h('button', { onclick: () => d.close() }, t('close'))));
+  document.body.append(d); d.showModal(); f.select();
+}
+
 function pick(dir, ref) {
   const section = tab;
   h('input', { type: 'file', multiple: !ref, accept: '.pdf,.ppt,.pptx,.doc,.docx', onchange: async e => {
@@ -300,18 +447,25 @@ function pick(dir, ref) {
   } }).click();
 }
 
+// Every folder with its depth, for a list to choose from.
+function options() {
+  const out = [['', 0]], add = (k, n) => { out.push([k, n]); if (n < 20) kids(k).forEach(x => add(x.id, n + 1)); };
+  DIRS.forEach(k => add(k, 0));
+  return out;
+}
 function detail(i) {
   const section = tab, canEdit = S.roles[section] === 'edit', f = {};
   const d = h('dialog', { onclose: () => d.remove() });
   const field = (k, el) => (f[k] = el, h('label', {}, t('f' + k), el));
   const check = (k, label) => h('label', {}, f[k] = h('input', { type: 'checkbox', checked: i[k] }), ' ' + label);
-  const text = h('div', { className: 'summary' }, i.summary || t('nosum'));
+  const text = h('div', { className: 'summary' }, section === 'papers' && describe(i) || i.summary || t('nosum'));
   const folder = section === 'papers' && canEdit && h('label', {}, t('ftopic'), h('select', { onchange: e => {
     const topic = e.target.value; d.close();
     edit(section, l => { (l.find(x => x.id === i.id) || i).topic = topic; }, 'saveItem', i.id, { topic });
-  } }, ...['', ...DIRS].map(k => h('option', { value: k, selected: k === (DIRS.includes(i.topic) ? i.topic : '') }, dirName(k)))));
+  } }, ...options().map(([k, n]) => h('option', { value: k, selected: k === home(i.topic) }, '\u00a0\u00a0\u00a0'.repeat(n) + label(k)))));
+  const type = section === 'papers' && can('folders') && h('select', {}, ...KINDS.map(k => h('option', { value: k, selected: k === kind(i) }, t('k_' + k)))), was = type && type.value;
   let armed = false;
-  d.append(h('h2', {}, i.title), text, folder || '', h('div', { className: 'row' },
+  d.append(h('h2', {}, i.title), section === 'papers' ? art(kind(i)) : '', text, folder || '', h('div', { className: 'row' },
     !i.mime && /^https:\/\//.test(i.link) && h('a', { className: 'btn', target: '_blank', rel: 'noopener', href: i.link }, t('page')),
     !i.mime && canEdit && h('button', { className: 'primary', onclick: () => { d.close(); pick('', i); } }, t('attach')),
     i.mime && h('a', { className: 'btn primary', target: '_blank', rel: 'noopener', href: `https://drive.google.com/file/d/${encodeURIComponent(i.id)}/view?authuser=${encodeURIComponent(S.me)}` }, t('open')),
@@ -328,12 +482,13 @@ function detail(i) {
     h('button', { onclick: () => d.close() }, t('close'))));
   if (canEdit) d.append(h('details', {}, h('summary', {}, t('edit')),
     field('title', h('input', { value: i.title })), field('authors', h('input', { value: i.authors })),
-    field('year', h('input', { value: i.year })),
+    field('year', h('input', { value: i.year })), type && h('label', {}, t('ftype'), type),
     field('note', h('textarea', { rows: 3, value: i.note })), check('read', t('fread')), check('noAi', t('noAi')),
     h('div', { className: 'row' },
       h('button', { className: 'primary', onclick: () => {
         const data = {}; for (const k in f) data[k] = f[k].type === 'checkbox' ? f[k].checked : f[k].value.trim();
         data.title ||= i.title; d.close();
+        if (type && type.value !== was) saveDoc('folders', x => ({ ...x, types: { ...x.types, [key(data.title)]: type.value } }));
         edit(section, () => { Object.assign(S.lists[section].find(x => x.id === i.id) || {}, data); }, 'saveItem', i.id, data);
       } }, t('save')))));
   else if (i.note) d.append(h('p', { className: 'mute' }, i.note));

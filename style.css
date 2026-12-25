@@ -25,7 +25,6 @@ main{padding:0 18px 60px;max-width:1200px;margin:auto}
 .center small{color:var(--accent);font-weight:600}
 .center h2{font:600 18px/1.35 Georgia,serif;margin:10px 0;overflow-wrap:anywhere}
 .center p,.mute{color:var(--mute);font-size:13px;margin:0}
-.group{margin:0}.group>summary{margin:0 0 8px;font-weight:600;color:var(--accent)}
 .small{font-size:13px;margin-top:6px}
 .item{display:block;width:100%;text-align:left;border-left:4px solid var(--accent);margin-bottom:10px}
 .item b{display:block;font-weight:600;overflow-wrap:anywhere}
@@ -46,10 +45,6 @@ dialog h2{font:600 18px/1.35 Georgia,serif;margin:0 0 10px;overflow-wrap:anywher
 details{margin-top:14px}summary{cursor:pointer;color:var(--mute)}
 .mid{min-width:0}.side{min-width:0}
 .below{margin-top:20px;padding-left:32px}.below:empty{margin:0}
-.group>summary{display:flex;align-items:center;gap:6px}
-.group>summary::before{content:'▸'}.group[open]>summary::before{content:'▾'}
-.group>summary::-webkit-details-marker{display:none}
-.group>summary span{flex:1;min-width:0}
 .grip{padding:2px 9px;color:var(--mute);cursor:grab;touch-action:none;user-select:none}
 .held{opacity:.6}.held .grip{cursor:grabbing}
 .moving .side{min-height:90px;align-self:stretch;outline:2px dashed var(--line);outline-offset:8px;border-radius:8px}
@@ -64,3 +59,55 @@ details{margin-top:14px}summary{cursor:pointer;color:var(--mute)}
 .swatch{width:44px;height:44px;border-radius:50%;border:3px solid var(--card)}
 .swatch[aria-pressed=true]{outline:3px solid var(--ink)}
 .group .small{margin-right:6px}
+.group{position:relative}
+.group .grip{position:absolute;top:8px;right:8px}
+.shelf{display:block;width:100%;text-align:left;padding:10px 12px 14px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.shelf>b{display:block;color:var(--accent);padding-right:40px;overflow-wrap:anywhere}
+.books{display:flex;align-items:flex-end;gap:2px;height:72px;margin-top:4px;padding:0 6px;border-bottom:7px solid var(--accent);border-radius:0 0 3px 3px;overflow:hidden}
+.book{flex:none;border-radius:2px 2px 0 0;background:linear-gradient(90deg,#0003,#fff3 30%,#0002) var(--k);background-color:var(--k);box-shadow:inset 0 6px 0 -3px #fff6,inset 0 -9px 0 -6px #fff6;transition:transform .25s calc(var(--n)*18ms)}
+.more{align-self:center;margin-left:8px;color:var(--mute);font-size:13px}
+.shelf:hover .book,.shelf:focus-visible .book{transform:translateY(-5px)}
+.fresh .book{animation:drop .45s calc(var(--n)*45ms) backwards}
+.empty .books{border-bottom-style:dashed;opacity:.85}
+.ghost{flex:none;width:14px;height:46px;border:2px dashed var(--line);border-bottom:0;border-radius:3px 3px 0 0;animation:ghost 2.4s infinite}
+.ghost:nth-child(2){height:54px;animation-delay:.4s}.ghost:nth-child(3){height:40px;animation-delay:.8s}
+.big{max-width:420px;margin-top:14px}
+.crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;border:0;padding:0;margin-bottom:10px;overflow:visible}
+.crumbs button{border:1px solid var(--line);border-radius:8px;background:var(--card);white-space:normal}
+.crumbs b{color:var(--accent);font:600 18px Georgia,serif;overflow-wrap:anywhere}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.shelves{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:14px;margin-bottom:18px}
+.entry{display:flex;gap:14px;align-items:flex-start;width:100%;text-align:left;margin-bottom:10px;padding:12px}
+.fresh .entry{animation:rise .35s calc(var(--n)*35ms) backwards}
+.what{flex:1;min-width:0;overflow-wrap:anywhere}.what>*{display:block}.what small{color:var(--mute);margin:2px 0 5px}
+.chips{display:flex!important;flex-wrap:wrap;gap:5px;margin-top:8px}
+.chips i{font-style:normal;font-size:12px;border:1px solid var(--line);border-radius:20px;padding:1px 9px;color:var(--mute)}
+.k-review{--k:#b07a24}.k-lab{--k:#2b82a8}.k-ml{--k:#7a6fd0}.k-std{--k:#5d8a45}.k-report{--k:#b8504f}.k-data{--k:#2a918b}.k-paper{--k:#7d828a}
+.art{flex:none;width:76px;text-align:center;color:var(--k)}
+.art svg{width:56px;height:56px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
+.art small{display:block;font-size:11px;font-weight:600;line-height:1.2}
+.art :is(rect,circle){fill:var(--card)}
+.art :is(.fill,.r1,.r2,.r3,.cells rect,.page){fill:currentColor;fill-opacity:.35;stroke:none}
+.art :is(.b1,.b2,.b3,.n3){fill:currentColor}
+.art svg *{animation-play-state:paused!important;transform-box:fill-box;transform-origin:center}
+.art.on svg *{animation-play-state:running!important}
+.lens{animation:lens 4s ease-in-out infinite}.p1{animation:fan 4s ease-in-out infinite}
+.b1,.b2,.b3{animation:bubble 2.2s ease-in infinite}.b2{animation-delay:.7s}.b3{animation-delay:1.3s}
+.n1,.n2,.n3{animation:pulse 2.1s infinite}.n2{animation-delay:.35s}.n3{animation-delay:.7s}
+.tick{stroke-width:3.5;stroke-dasharray:1;animation:tick 3.2s infinite}
+.art :is(.r1,.r2,.r3){transform-origin:bottom;animation:grow 3s infinite}.r2{animation-delay:.2s!important}.r3{animation-delay:.4s!important}
+.art .cells rect{transform-origin:left;animation:wide 3s infinite}.c2{animation-delay:.25s!important}.c3{animation-delay:.5s!important}
+.art .page{transform-origin:left;animation:page 3.4s ease-in-out infinite}
+@keyframes drop{from{transform:translateY(-70px) rotate(-9deg);opacity:0}}
+@keyframes rise{from{transform:translateY(12px);opacity:0}}
+@keyframes ghost{50%{opacity:.25}}
+@keyframes lens{0%,100%{transform:translate(0,0)}35%{transform:translate(-13px,-15px)}70%{transform:translate(-3px,-14px)}}
+@keyframes fan{50%{transform:rotate(-9deg)}}
+@keyframes bubble{0%{transform:translateY(0);opacity:0}20%{opacity:1}100%{transform:translateY(-24px);opacity:0}}
+@keyframes pulse{0%,60%,100%{transform:scale(1)}25%{transform:scale(1.35)}}
+@keyframes tick{0%,10%{stroke-dashoffset:1}40%,90%{stroke-dashoffset:0}100%{stroke-dashoffset:1}}
+@keyframes grow{0%{transform:scaleY(.1)}35%,90%{transform:scaleY(1)}100%{transform:scaleY(.1)}}
+@keyframes wide{0%{transform:scaleX(0)}35%,90%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+@keyframes page{0%,20%{transform:scaleX(1)}55%,75%{transform:scaleX(-1)}100%{transform:scaleX(1)}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:760px){.entry{gap:10px;padding:10px}.art{width:60px}.art svg{width:44px;height:44px}}
