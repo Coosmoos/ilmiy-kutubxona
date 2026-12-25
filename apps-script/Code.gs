@@ -119,7 +119,9 @@ function importRefs() {
   const files = DriveApp.getFolderById(props_().getProperty('DIR_papers')).getFilesByName('_import.json');
   let list = null;
   while (files.hasNext()) {
-    const file = files.next(), refs = JSON.parse(file.getBlob().getDataAsString('UTF-8'));
+    const file = files.next();
+    if (file.isTrashed()) continue;  // Drive also lists files in the bin
+    const refs = JSON.parse(file.getBlob().getDataAsString('UTF-8'));
     list = change_('papers', all => {
       const key = x => x.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), seen = new Set(all.map(key));
       for (const ref of refs) {
@@ -225,7 +227,8 @@ function change_(section, fn) {
 function dataFile_(section, key) {
   if (!/^[a-z0-9-]{1,40}$/.test(key)) throw new Error('NOT_FOUND');
   const files = DriveApp.getFolderById(props_().getProperty('DIR_' + section)).getFilesByName('data-' + key + '.json');
-  return files.hasNext() ? files.next() : null;
+  while (files.hasNext()) { const f = files.next(); if (!f.isTrashed()) return f; }
+  return null;
 }
 function item_(x, id, mime) {
   const t = (v, n) => String(v || '').slice(0, n);
