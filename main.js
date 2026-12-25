@@ -60,6 +60,7 @@ const L = {
   page: ['Maqola sahifasi ↗', 'Article page ↗', 'Страница статьи ↗', '논문 페이지 ↗'],
   attach: ['PDF biriktirish', 'Attach PDF', 'Прикрепить PDF', 'PDF 첨부'],
   rename: ['✏️ Nomini o\'zgartirish', '✏️ Rename', '✏️ Переименовать', '✏️ 이름 바꾸기'],
+  move: ['Surib joyini o\'zgartiring', 'Drag to move', 'Перетащите, чтобы переместить', '끌어서 이동'],
   dirs: ['Papka nomlari', 'Folder names', 'Названия папок', '폴더 이름'],
   color: ['Dastur rangi', 'App color', 'Цвет приложения', '앱 색상'],
   old: ['Yangi imkoniyatlar uchun Apps Script\'dagi Code.gs ni yangilang.', 'Update Code.gs in Apps Script to get the new features.', 'Обновите Code.gs в Apps Script, чтобы получить новые функции.', '새 기능을 쓰려면 Apps Script의 Code.gs를 업데이트하세요.'],
@@ -77,6 +78,25 @@ const store = {
 let lang = LANGS[store.get('lang')] ? store.get('lang') : 'uz';
 const shut = new Set();
 let S = null, tab = 'papers', query = '', waiting = 0, rev = 0, line = Promise.resolve(), folded = false;
+// Where each folder stands around the thesis: {left: [...], right: [...], below: [...]}.
+let layout = { rev: 0, data: null };
+try { layout = JSON.parse(store.get('layout')) || layout; } catch {}
+const canMove = () => S.v >= 3 && S.roles.notes === 'edit';
+function places() {
+  const all = [...DIRS, ''], home = { left: ['A', 'B'], right: ['C', ''], below: [] }, out = { left: [], right: [], below: [] }, seen = new Set();
+  for (const z in out) for (const k of (layout.data && layout.data[z]) || []) if (all.includes(k) && !seen.has(k)) { seen.add(k); out[z].push(k); }
+  for (const z in home) for (const k of home[z]) if (!seen.has(k)) out[z].push(k);
+  return out;
+}
+function saveLayout(data) {
+  layout.data = data; store.set('layout', JSON.stringify(layout)); say(t('saving'));
+  const write = () => call('writeData', 'notes', 'layout', data, layout.rev);
+  queue(() => write().catch(async e => {
+    if (!String(e.message).includes('CONFLICT')) throw e;
+    layout.rev = (await call('readData', 'notes', 'layout')).rev;
+    return write();
+  })).then(n => { layout.rev = n; store.set('layout', JSON.stringify(layout)); say(t('done')); }, e => say(explain(e)));
+}
 const isNew = () => S.v >= 2;
 const dirName = k => (k && S.prefs && S.prefs.dirs && S.prefs.dirs[k]) || t('dir' + k);
 const t = k => L[k][Object.keys(LANGS).indexOf(lang)];
@@ -125,6 +145,10 @@ async function load() {
   if (S.owner && isNew()) {
     const list = await call('importRefs');
     if (list && !waiting) { S.lists.papers = list; draw(); }
+  }
+  if (canMove()) {
+    const got = await call('readData', 'notes', 'layout');
+    if (!waiting && got.rev !== layout.rev) { layout = got; store.set('layout', JSON.stringify(layout)); draw(); }
   }
 }
 function paint() {
@@ -176,27 +200,35 @@ function files(body) {
     body.replaceChildren(list.length ? h('div', { className: 'grid' }, ...list.map(card)) : h('p', { className: 'mute' }, t('none')));
     return;
   }
-  const sides = [h('div', { className: 'side' }), h('div', { className: 'side' })];
+  const zone = {}, where = places();
+  for (const z in where) { zone[z] = h('div', { className: 'side ' + z }); zone[z].dataset.zone = z; }
   if (!folded && all.length > 12) { folded = true; [...DIRS, ''].forEach(k => shut.add(k)); }
   const dirOf = i => DIRS.includes(i.topic) ? i.topic : '';
-  [...DIRS, ''].forEach((k, n) => {
+  for (const z in where) for (const k of where[z]) {
     const inside = list.filter(i => dirOf(i) === k);
-    if (!k && !inside.length) return;
-    sides[n >> 1].append(h('details', { className: 'group', open: !shut.has(k) || !!q, ontoggle: e => { if (!q) e.target.open ? shut.delete(k) : shut.add(k); wires(); } },
-      h('summary', {}, `📁 ${dirName(k)} (${inside.length})`),
+    if (!k && !inside.length) continue;
+    const group = h('details', { className: 'group', open: !shut.has(k) || !!q, ontoggle: e => { if (!q) e.target.open ? shut.delete(k) : shut.add(k); wires(); } },
+      h('summary', {}, h('span', {}, `📁 ${dirName(k)} (${inside.length})`), canMove() && grip(k)),
       ...inside.map(card), !inside.length && h('p', { className: 'mute' }, t('none')),
       k && S.roles[tab] === 'edit' && h('button', { className: 'small', onclick: () => pick(k) }, '+ ' + t('addto')),
-      k && S.owner && isNew() && h('button', { className: 'small', onclick: () => { tab = 'settings'; draw(); } }, t('rename'))));
-  });
+      k && S.owner && isNew() && h('button', { className: 'small', onclick: () => { tab = 'settings'; draw(); } }, t('rename')));
+    group.dataset.dir = k;
+    zone[z].append(group);
+  }
   const center = h('div', { className: 'center' }, h('small', {}, t('mine')), h('h2', {}, S.title || t('notitle')),
     h('p', {}, t('count').replace('{n}', all.length).replace('{r}', all.filter(i => i.read).length)));
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  const map = h('div', { className: 'map' }, svg, sides[0], center, sides[1]);
+  const map = h('div', { className: 'map' }, svg, zone.left, h('div', { className: 'mid' }, center, zone.below), zone.right);
   body.replaceChildren(map);
   const wires = () => {
     const m = map.getBoundingClientRect(), c = center.getBoundingClientRect();
-    svg.replaceChildren(...[...map.querySelectorAll('.group[open] .item, .group:not([open]) > summary')].map(b => {
+    svg.replaceChildren(...[...map.querySelectorAll('.side:not(.below) .group[open] .item, .side:not(.below) .group:not([open]) > summary, .below summary')].map(b => {
       const r = b.getBoundingClientRect(), left = r.left < c.left;
+      if (b.closest('.below')) {
+        const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        p.setAttribute('d', `M${c.left + 14 - m.left} ${c.bottom - 6 - m.top}V${r.top + r.height / 2 - m.top}H${r.left - 4 - m.left}`);
+        return p;
+      }
       const x1 = (left ? c.left : c.right) - m.left, y1 = c.top + c.height / 2 - m.top;
       const x2 = (left ? r.right : r.left) - m.left, y2 = r.top + r.height / 2 - m.top, mx = (x1 + x2) / 2;
       const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -205,6 +237,49 @@ function files(body) {
     }));
   };
   new ResizeObserver(wires).observe(map);
+
+  function done() {
+    map.classList.remove('moving'); wires();
+    saveLayout(Object.fromEntries(Object.keys(zone).map(z => [z, [...zone[z].children].map(g => g.dataset.dir)])));
+  }
+  // The handle on a folder: drag it with mouse or finger, or use the arrow keys.
+  function grip(k) {
+    const b = h('button', { className: 'grip', title: t('move'), ariaLabel: t('move') + ': ' + dirName(k) }, '⠿');
+    const group = () => b.closest('.group');
+    b.onclick = e => e.preventDefault();
+    b.onpointerdown = e => {
+      if (e.button) return;
+      e.preventDefault(); b.focus();
+      const g = group(), from = g.parentNode, next = g.nextSibling;
+      map.classList.add('moving'); g.classList.add('held');
+      // On window: moving the folder in the page would end a capture held by the handle itself.
+      const move = m => {
+        if (m.pointerId !== e.pointerId) return;
+        if (m.clientY < 50) scrollBy(0, -12); else if (m.clientY > innerHeight - 50) scrollBy(0, 12);
+        const over = document.elementsFromPoint(m.clientX, m.clientY).map(x => x.closest('[data-zone]')).find(Boolean);
+        if (!over) return;
+        const after = [...over.children].filter(x => x !== g).find(x => { const r = x.getBoundingClientRect(); return m.clientY < r.top + Math.min(r.height, 60) / 2; }) || null;
+        if (g.parentNode !== over || g.nextSibling !== after) { over.insertBefore(g, after); wires(); }
+      };
+      const drop = m => {
+        if (m.pointerId !== e.pointerId) return;
+        removeEventListener('pointermove', move); removeEventListener('pointerup', drop); removeEventListener('pointercancel', drop);
+        g.classList.remove('held');
+        if (g.parentNode === from && g.nextSibling === next) { map.classList.remove('moving'); wires(); } else done();
+      };
+      addEventListener('pointermove', move); addEventListener('pointerup', drop); addEventListener('pointercancel', drop);
+    };
+    b.onkeydown = e => {
+      const g = group(), to = { ArrowLeft: 'left', ArrowRight: 'right' }[e.key];
+      if (to && g.parentNode !== zone[to]) zone[to].append(g);
+      else if (e.key === 'ArrowUp' && g.previousSibling) g.previousSibling.before(g);
+      else if (e.key === 'ArrowDown' && g.nextSibling) g.nextSibling.after(g);
+      else if (e.key === 'ArrowDown' && g.parentNode !== zone.below) zone.below.prepend(g);
+      else return;
+      e.preventDefault(); b.focus(); done();
+    };
+    return b;
+  }
 }
 
 function pick(dir, ref) {
