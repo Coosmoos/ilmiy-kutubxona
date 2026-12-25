@@ -1,7 +1,8 @@
 // Server side. Runs as the person who opened the app, so Google Drive itself also enforces access.
 // No emails, keys or ids belong in this file: they live in Script Properties.
 const PAGES = 'https://coosmoos.github.io/ilmiy-kutubxona/';
-const SECTIONS = ['thesis', 'papers', 'slides'];
+const FILES = ['thesis', 'papers', 'slides'];          // sections that hold files
+const SECTIONS = FILES.concat(['english', 'notes']);  // the last two hold data only, see readData
 const GEMINI_MODEL = 'gemini-flash-latest';
 const MAX_UPLOAD = 25 * 1024 * 1024;
 const MAX_GEMINI = 14 * 1024 * 1024;
@@ -39,9 +40,10 @@ function setup() {
 
 function boot() {
   const me = me_(), roles = roles_(me), owner = isOwner_(me), lists = {};
-  for (const s of SECTIONS) if (roles[s]) lists[s] = read_(s);
+  if (owner && SECTIONS.some(s => !props_().getProperty('DIR_' + s))) setup();
+  for (const s of FILES) if (roles[s]) lists[s] = read_(s);
   return {
-    v: 2, prefs: JSON.parse(props_().getProperty('PREFS') || '{}'),
+    v: 3, prefs: JSON.parse(props_().getProperty('PREFS') || '{}'),
     me: me, owner: owner, roles: roles, lists: lists,
     title: roles.thesis || roles.papers ? props_().getProperty('THESIS') || '' : '',
     members: owner ? members_() : null,
@@ -140,6 +142,28 @@ function setPrefs(prefs) {
   return clean;
 }
 
+// General storage, so that new features in the page need no change here.
+// Each key is a JSON file in the section's folder. rev stops one device from overwriting another's newer data.
+function readData(section, key) {
+  access_(section, false);
+  const file = dataFile_(section, key);
+  return file ? JSON.parse(file.getBlob().getDataAsString('UTF-8')) : { rev: 0, data: null };
+}
+function writeData(section, key, data, rev) {
+  access_(section, true);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const file = dataFile_(section, key), now = file ? JSON.parse(file.getBlob().getDataAsString('UTF-8')).rev : 0;
+    if (now !== rev) throw new Error('CONFLICT');
+    const text = JSON.stringify({ rev: now + 1, data: data });
+    if (text.length > 5000000) throw new Error('TOO_BIG');
+    if (file) file.setContent(text);
+    else DriveApp.getFolderById(props_().getProperty('DIR_' + section)).createFile('data-' + key + '.json', text, 'application/json');
+    return now + 1;
+  } finally { lock.releaseLock(); }
+}
+
 function setTitle(title) {
   ownerOnly_();
   props_().setProperty('THESIS', String(title).slice(0, 500));
@@ -197,6 +221,11 @@ function change_(section, fn) {
     DriveApp.getFileById(props_().getProperty('IDX_' + section)).setContent(JSON.stringify(list));
     return list;
   } finally { lock.releaseLock(); }
+}
+function dataFile_(section, key) {
+  if (!/^[a-z0-9-]{1,40}$/.test(key)) throw new Error('NOT_FOUND');
+  const files = DriveApp.getFolderById(props_().getProperty('DIR_' + section)).getFilesByName('data-' + key + '.json');
+  return files.hasNext() ? files.next() : null;
 }
 function item_(x, id, mime) {
   const t = (v, n) => String(v || '').slice(0, n);
