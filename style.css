@@ -25,7 +25,8 @@ main{padding:0 18px 60px;max-width:1200px;margin:auto}
 .center small{color:var(--accent);font-weight:600}
 .center h2{font:600 18px/1.35 Georgia,serif;margin:10px 0;overflow-wrap:anywhere}
 .center p,.mute{color:var(--mute);font-size:13px;margin:0}
-.group h3{margin:0 0 8px;font-size:13px;color:var(--accent)}
+.group{margin:0}.group>summary{margin:0 0 8px;font-weight:600;color:var(--accent)}
+.small{font-size:13px;margin-top:6px}
 .item{display:block;width:100%;text-align:left;border-left:4px solid var(--accent);margin-bottom:10px}
 .item b{display:block;font-weight:600;overflow-wrap:anywhere}
 .item em{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-style:normal;font-size:13px;margin:4px 0}
@@ -44,6 +45,7 @@ dialog h2{font:600 18px/1.35 Georgia,serif;margin:0 0 10px;overflow-wrap:anywher
 .summary{white-space:pre-wrap;overflow-wrap:anywhere}
 details{margin-top:14px}summary{cursor:pointer;color:var(--mute)}
 @media(max-width:760px){
+  .desk{display:none}
   input:not([type=checkbox]),select,textarea{font-size:16px!important}button,.btn{min-height:42px}
   header{padding:10px 12px}h1{font-size:18px;width:100%}nav{padding:0 8px}main{padding:0 12px 40px}
   .map{grid-template-columns:1fr;gap:20px}.map svg{display:none}.center{order:-1}

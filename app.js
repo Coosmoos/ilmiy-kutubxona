@@ -7,11 +7,16 @@ const L = {
   mine: ['Mening ilmiy ishim', 'My research', 'Моя научная работа', '나의 연구'],
   notitle: ['Mavzuni Sozlamalarda yozing', 'Add your title in Settings', 'Укажите тему в настройках', '설정에서 제목을 입력하세요'],
   search: ['Qidirish…', 'Search…', 'Поиск…', '검색…'],
+  refresh: ['Yangilash', 'Refresh', 'Обновить', '새로고침'],
   add: ['+ Fayl yuklash', '+ Upload file', '+ Загрузить файл', '+ 파일 업로드'],
   loading: ['Yuklanmoqda…', 'Loading…', 'Загрузка…', '불러오는 중…'],
   uploading: ['Yuklanmoqda: ', 'Uploading: ', 'Загружается: ', '업로드 중: '],
   done: ['Tayyor.', 'Done.', 'Готово.', '완료되었습니다.'],
-  other: ['Mavzusiz', 'No topic', 'Без темы', '주제 없음'],
+  dirA: ['A. Xalqaro maqolalar', 'A. International articles', 'A. Международные статьи', 'A. 국제 논문'],
+  dirB: ['B. Mintaqaviy maqolalar (O\'zbekiston)', 'B. Regional papers (Uzbekistan)', 'B. Региональные статьи (Узбекистан)', 'B. 지역 논문 (우즈베키스탄)'],
+  dirC: ['C. Hisobot va hujjatlar', 'C. Reports and documents', 'C. Отчёты и документы', 'C. 보고서 및 문서'],
+  dir: ['Papkasiz', 'No folder', 'Без папки', '폴더 없음'],
+  addto: ['Shu papkaga yuklash', 'Upload to this folder', 'Загрузить в эту папку', '이 폴더에 업로드'],
   none: ['Hali fayl yo\'q', 'No files yet', 'Файлов пока нет', '아직 파일이 없습니다'],
   isread: ['✓ o\'qilgan', '✓ read', '✓ прочитано', '✓ 읽음'],
   count: ['{n} ta manba · {r} tasi o\'qilgan', 'Sources: {n} · read: {r}', 'Источников: {n} · прочитано: {r}', '자료 {n}개 · 읽음 {r}개'],
@@ -25,7 +30,7 @@ const L = {
   ftitle: ['Sarlavha', 'Title', 'Название', '제목'],
   fauthors: ['Mualliflar', 'Authors', 'Авторы', '저자'],
   fyear: ['Yil', 'Year', 'Год', '연도'],
-  ftopic: ['Mavzu', 'Topic', 'Тема', '주제'],
+  ftopic: ['Papka', 'Folder', 'Папка', '폴더'],
   fnote: ['Izoh', 'Note', 'Заметка', '메모'],
   fread: ['O\'qib chiqdim', 'I have read it', 'Прочитано', '다 읽었음'],
   save: ['Saqlash', 'Save', 'Сохранить', '저장'],
@@ -53,12 +58,14 @@ const L = {
   error: ['Xato: ', 'Error: ', 'Ошибка: ', '오류: ']
 };
 const LANGS = { uz: 'O\'zbek', en: 'English', ru: 'Русский', ko: '한국어' };
+const DIRS = ['A', 'B', 'C'];
 const MAX = 25 * 1024 * 1024;
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} }
 };
 let lang = LANGS[store.get('lang')] ? store.get('lang') : 'uz';
+const shut = new Set();
 let S = null, tab = 'papers', query = '', busy = false;
 const t = k => L[k][Object.keys(LANGS).indexOf(lang)];
 const root = document.documentElement;
@@ -94,6 +101,7 @@ function draw() {
     h('header', {}, h('h1', {}, t('app')),
       h('select', { ariaLabel: t('lang'), onchange: e => { lang = e.target.value; store.set('lang', lang); draw(); } },
         ...Object.entries(LANGS).map(([k, v]) => h('option', { value: k, selected: k === lang }, v))),
+      h('button', { className: 'desk', onclick: refresh }, '⟳ ' + t('refresh')),
       h('button', { ariaLabel: t('theme'), title: t('theme'), onclick: flip }, '🌓')),
     h('nav', {}, ...[...tabs, 'settings'].map(s =>
       h('button', { 'aria-current': String(s === tab), onclick: () => { tab = s; query = ''; draw(); } }, t(s)))),
@@ -102,8 +110,13 @@ function draw() {
   const body = h('div');
   main.append(h('div', { className: 'bar' },
     h('input', { type: 'search', placeholder: t('search'), ariaLabel: t('search'), value: query, oninput: e => { query = e.target.value; files(body); } }),
-    S.roles[tab] === 'edit' && h('button', { className: 'primary', onclick: pick }, t('add'))), body);
+    S.roles[tab] === 'edit' && h('button', { className: 'primary', onclick: () => pick('') }, t('add'))), body);
   files(body);
+}
+function refresh() {
+  // The outer page reloads everything; opened without it, only the data is refreshed.
+  window.top.postMessage('reload', 'https://coosmoos.github.io');
+  run(t('loading'), async () => { S = await call('boot'); });
 }
 function flip() {
   const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches;
@@ -119,11 +132,16 @@ function files(body) {
     body.replaceChildren(list.length ? h('div', { className: 'grid' }, ...list.map(card)) : h('p', { className: 'mute' }, t('none')));
     return;
   }
-  const groups = {};
-  for (const i of list) (groups['#' + (i.topic || '')] ||= []).push(i);
   const sides = [h('div', { className: 'side' }), h('div', { className: 'side' })];
-  Object.keys(groups).sort().forEach((k, n) => sides[n % 2].append(
-    h('section', { className: 'group' }, h('h3', {}, k.slice(1) || t('other')), ...groups[k].map(card))));
+  const dirOf = i => DIRS.includes(i.topic) ? i.topic : '';
+  [...DIRS, ''].forEach((k, n) => {
+    const inside = list.filter(i => dirOf(i) === k);
+    if (!k && !inside.length) return;
+    sides[n >> 1].append(h('details', { className: 'group', open: !shut.has(k), ontoggle: e => { e.target.open ? shut.delete(k) : shut.add(k); wires(); } },
+      h('summary', {}, `📁 ${t('dir' + k)} (${inside.length})`),
+      ...inside.map(card), !inside.length && h('p', { className: 'mute' }, t('none')),
+      k && S.roles[tab] === 'edit' && h('button', { className: 'small', onclick: () => pick(k) }, '+ ' + t('addto'))));
+  });
   const center = h('div', { className: 'center' }, h('small', {}, t('mine')), h('h2', {}, S.title || t('notitle')),
     h('p', {}, t('count').replace('{n}', all.length).replace('{r}', all.filter(i => i.read).length)));
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -131,7 +149,7 @@ function files(body) {
   body.replaceChildren(map);
   const wires = () => {
     const m = map.getBoundingClientRect(), c = center.getBoundingClientRect();
-    svg.replaceChildren(...[...map.querySelectorAll('.item')].map(b => {
+    svg.replaceChildren(...[...map.querySelectorAll('.group[open] .item')].map(b => {
       const r = b.getBoundingClientRect(), left = r.left < c.left;
       const x1 = (left ? c.left : c.right) - m.left, y1 = c.top + c.height / 2 - m.top;
       const x2 = (left ? r.right : r.left) - m.left, y2 = r.top + r.height / 2 - m.top, mx = (x1 + x2) / 2;
@@ -143,7 +161,7 @@ function files(body) {
   new ResizeObserver(wires).observe(map);
 }
 
-function pick() {
+function pick(dir) {
   const section = tab;
   h('input', { type: 'file', multiple: true, accept: '.pdf,.ppt,.pptx,.doc,.docx', onchange: async e => {
     const failed = [];
@@ -153,6 +171,7 @@ function pick() {
         const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = () => no(r.error); r.readAsDataURL(f); });
         const mime = /\.pdf$/i.test(f.name) ? 'application/pdf' : f.type || 'application/octet-stream';
         S.lists[section] = await call('upload', section, f.name, mime, data);
+        if (dir) S.lists[section] = await call('saveItem', section, S.lists[section].at(-1).id, { topic: dir });
       });
       if (!ok) failed.push(f.name + ' — ' + document.getElementById('status').textContent);
     }
@@ -166,10 +185,13 @@ function detail(i) {
   const field = (k, el) => (f[k] = el, h('label', {}, t('f' + k), el));
   const check = (k, label) => h('label', {}, f[k] = h('input', { type: 'checkbox', checked: i[k] }), ' ' + label);
   const text = h('div', { className: 'summary' }, i.summary || t('nosum'));
-  const topics = h('datalist', { id: 'topics' }, ...[...new Set(S.lists[section].map(x => x.topic).filter(Boolean))].map(v => h('option', { value: v })));
-  const topic = h('input', { value: i.topic }); topic.setAttribute('list', 'topics');
+  const folder = section === 'papers' && canEdit && h('label', {}, t('ftopic'), h('select', { onchange: async e => {
+    e.target.disabled = true;
+    try { S.lists[section] = await call('saveItem', section, i.id, { topic: e.target.value }); d.close(); draw(); say(t('done')); }
+    catch (err) { text.textContent = explain(err); e.target.disabled = false; }
+  } }, ...['', ...DIRS].map(k => h('option', { value: k, selected: k === (DIRS.includes(i.topic) ? i.topic : '') }, t('dir' + k)))));
   let armed = false;
-  d.append(h('h2', {}, i.title), text, h('div', { className: 'row' },
+  d.append(h('h2', {}, i.title), text, folder || '', h('div', { className: 'row' },
     h('a', { className: 'btn primary', target: '_blank', rel: 'noopener', href: `https://drive.google.com/file/d/${encodeURIComponent(i.id)}/view?authuser=${encodeURIComponent(S.me)}` }, t('open')),
     canEdit && !i.noAi && i.mime === 'application/pdf' && h('button', { onclick: async e => {
       e.target.disabled = true; text.textContent = t('working');
@@ -184,7 +206,7 @@ function detail(i) {
     h('button', { onclick: () => d.close() }, t('close'))));
   if (canEdit) d.append(h('details', {}, h('summary', {}, t('edit')),
     field('title', h('input', { value: i.title })), field('authors', h('input', { value: i.authors })),
-    field('year', h('input', { value: i.year })), field('topic', topic), topics,
+    field('year', h('input', { value: i.year })),
     field('note', h('textarea', { rows: 3, value: i.note })), check('read', t('fread')), check('noAi', t('noAi')),
     h('div', { className: 'row' },
       h('button', { className: 'primary', onclick: () => {

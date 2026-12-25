@@ -23,6 +23,9 @@ if (/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(APP_URL)) {
   const f = document.createElement('iframe'); f.src = APP_URL; f.title = 'Ilmiy kutubxona';
   const a = document.createElement('a'); a.href = APP_URL; a.target = '_blank'; a.rel = 'noopener';
   a.textContent = 'Ochilmadimi? / Not loading? ↗';
+  addEventListener('message', e => {
+    if (e.data === 'reload' && e.origin.endsWith('.googleusercontent.com')) location.reload();
+  });
   document.body.append(f, a);
 } else document.body.append('Sozlanmoqda / Setup in progress');
 </script>
