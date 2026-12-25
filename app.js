@@ -177,6 +177,10 @@ function detail(i) {
       catch (err) { text.textContent = explain(err); }
       e.target.disabled = false;
     } }, t('sum')),
+    canEdit && h('button', { onclick: e => {
+      if (!armed) { armed = true; e.target.textContent = t('sure'); return; }
+      d.close(); run(t('loading'), async () => { S.lists[section] = await call('removeItem', section, i.id); });
+    } }, t('del')),
     h('button', { onclick: () => d.close() }, t('close'))));
   if (canEdit) d.append(h('details', {}, h('summary', {}, t('edit')),
     field('title', h('input', { value: i.title })), field('authors', h('input', { value: i.authors })),
@@ -187,11 +191,7 @@ function detail(i) {
         const data = {}; for (const k in f) data[k] = f[k].type === 'checkbox' ? f[k].checked : f[k].value.trim();
         data.title ||= i.title; d.close();
         run(t('loading'), async () => { S.lists[section] = await call('saveItem', section, i.id, data); });
-      } }, t('save')),
-      h('button', { onclick: e => {
-        if (!armed) { armed = true; e.target.textContent = t('sure'); return; }
-        d.close(); run(t('loading'), async () => { S.lists[section] = await call('removeItem', section, i.id); });
-      } }, t('del')))));
+      } }, t('save')))));
   else if (i.note) d.append(h('p', { className: 'mute' }, i.note));
   document.body.append(d); d.showModal();
 }
