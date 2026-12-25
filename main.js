@@ -34,6 +34,10 @@ const L = {
   fyear: ['Yil', 'Year', 'Год', '연도'],
   ftopic: ['Papka', 'Folder', 'Папка', '폴더'],
   fnote: ['Izoh', 'Note', 'Заметка', '메모'],
+  readIt: ['📖 O\'qish', '📖 Read', '📖 Читать', '📖 읽기'],
+  inDriveOpen: ['Drive\'da ochish ↗', 'Open in Drive ↗', 'Открыть в Drive ↗', 'Drive에서 열기 ↗'],
+  unread: ['☐ O\'qilgan deb belgilash', '☐ Mark as read', '☐ Отметить как прочитанное', '☐ 읽음으로 표시'],
+  wasread: ['☑ O\'qilgan', '☑ Read', '☑ Прочитано', '☑ 읽음'],
   fread: ['O\'qib chiqdim', 'I have read it', 'Прочитано', '다 읽었음'],
   save: ['Saqlash', 'Save', 'Сохранить', '저장'],
   del: ['O\'chirish', 'Delete', 'Удалить', '삭제'],
@@ -106,8 +110,8 @@ let lang = LANGS[store.get('lang')] ? store.get('lang') : 'uz';
 let draft = { email: '', roles: {} };
 let S = null, tab = 'papers', query = '', waiting = 0, rev = 0, line = Promise.resolve(), cur = null, shown = '';
 // Small shared documents beside the file lists. layout: where folders stand around the thesis.
-// folders: folders inside folders and corrected types. about: short descriptions, only read here.
-const docs = { layout: { sec: 'notes' }, folders: { sec: 'papers' }, about: { sec: 'papers' } };
+// folders: folders inside folders and corrected types. about: short descriptions, only read here. titles: article names in the other languages.
+const docs = { layout: { sec: 'notes' }, folders: { sec: 'papers' }, about: { sec: 'papers' }, titles: { sec: 'papers' } };
 for (const n in docs) {
   let old = null;
   try { old = JSON.parse(store.get('doc-' + n)); } catch {}
@@ -162,6 +166,17 @@ const inside = (list, k) => list.filter(i => trail(home(i.topic)).includes(k));
 const KINDS = ['review', 'lab', 'ml', 'std', 'report', 'data', 'paper'];
 const key = title => title.toLowerCase().replace(/^\d+\s+/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const about = i => (docs.about.data && docs.about.data[key(i.title)]) || {};
+// The article keeps its own name; this is the same name in the app's language, shown under it.
+const tname = i => { const n = ((docs.titles.data || {})[key(i.title)] || {})[lang] || ''; return key(n) === key(i.title) ? '' : n; };
+// Names added later are translated by Gemini, never those marked as private.
+let asked = false;
+async function fillNames() {
+  if (asked || !(S.v >= 5) || !S.gemini || !can('titles') || !docs.titles.got) return;
+  const need = S.lists.papers.filter(i => !i.noAi && !(docs.titles.data || {})[key(i.title)]).slice(0, 30).map(i => i.title);
+  if (!need.length) return;
+  asked = true;
+  try { const got = await call('translateTitles', need), add = {}; need.forEach((n, k) => { if (got[k]) add[key(n)] = got[k]; }); saveDoc('titles', d => ({ ...d, ...add })); draw(); } catch {}
+}
 function kind(i) {
   const own = docs.folders.data && docs.folders.data.types && docs.folders.data.types[key(i.title)], x = i.title.toLowerCase();
   if (KINDS.includes(own)) return own;
@@ -247,7 +262,7 @@ function loadDocs() {
     if (!(S.v >= 3 && S.roles[d.sec])) continue;
     const read = () => call('readData', d.sec, n);
     read().catch(() => new Promise(ok => setTimeout(ok, 1500)).then(read)).then(got => {
-      const news = !d.got; d.got = true;
+      const news = !d.got; d.got = true; if (n === 'titles') setTimeout(fillNames);
       if (d.busy || (got.rev === d.rev && !(news && !d.data))) return;
       d.rev = got.rev; d.data = got.data; keep(n); draw();
     }, () => { d.got = true; });
@@ -268,6 +283,7 @@ async function load() {
     if (list && !waiting) { S.lists.papers = list; draw(); }
   }
   if (!early) loadDocs();
+  fillNames();
 }
 function paint() {
   const [light, dark] = COLORS[S.prefs && S.prefs.color] || COLORS.brown;
@@ -321,8 +337,8 @@ function flip() {
 
 function files(body) {
   const all = S.lists[tab], q = query.trim().toLowerCase();
-  const list = all.filter(i => !q || [i.title, i.authors, i.year, i.topic, i.note].join(' ').toLowerCase().includes(q));
-  const card = i => h('button', { className: 'item', onclick: () => detail(i) }, h('b', {}, i.title),
+  const list = all.filter(i => !q || [i.title, tname(i), i.authors, i.year, i.topic, i.note].join(' ').toLowerCase().includes(q));
+  const card = i => h('button', { className: 'item', onclick: () => detail(i) }, h('b', {}, i.title), tname(i) && h('span', { className: 'tname' }, tname(i)),
     i.summary && h('em', {}, i.summary), h('span', {}, [i.authors, i.year, i.read && t('isread'), !i.mime && t('noPdf'), i.noAi && '🔒'].filter(Boolean).join(' · ')));
   if (tab === 'slides') { extra('present').then(() => { if (body.isConnected) Present.gallery(body, list, detail); }, e => say(explain(e))); return; }
   if (tab !== 'papers') {
@@ -415,7 +431,7 @@ function files(body) {
 function shelf(k, list, handle) {
   const items = inside(list, k), sub = kids(k).length, max = 14;
   const books = items.slice(0, max).map((i, n) => {
-    const b = h('i', { className: 'book k-' + kind(i), title: i.title }), v = [...i.title].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+    const b = h('i', { className: 'book k-' + kind(i), title: [i.title, tname(i)].filter(Boolean).join('\n') }), v = [...i.title].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
     b.style.cssText = `height:${38 + v % 22}px;width:${11 + v % 7}px;--n:${n}`;
     return b;
   });
@@ -455,7 +471,7 @@ function folder(body, list, q) {
     if (cur && sub.length) parts.push(h('div', { className: 'shelves' }, ...sub.map(x => shelf(x.id, S.lists.papers))));
   }
   parts.push(...here.map((i, n) => {
-    const text = describe(i), e = h('button', { className: 'entry', onclick: () => detail(i) }, art(kind(i)), h('span', { className: 'what' }, h('b', {}, i.title),
+    const text = describe(i), e = h('button', { className: 'entry', onclick: () => detail(i) }, art(kind(i)), h('span', { className: 'what' }, h('b', {}, i.title), tname(i) && h('span', { className: 'tname' }, tname(i)),
       h('small', {}, [i.authors, i.year, i.read && t('isread'), !i.mime && t('noPdf'), i.noAi && '🔒', q && label(home(i.topic))].filter(Boolean).join(' · ')),
       text && h('span', { className: 'about' }, text),
       chips(i).length > 0 && h('span', { className: 'chips' }, ...chips(i).map(c => h('i', {}, c)))));
@@ -533,11 +549,18 @@ function detail(i) {
     edit(section, l => { (l.find(x => x.id === i.id) || i).topic = topic; }, 'saveItem', i.id, { topic });
   } }, ...options().map(([k, n]) => h('option', { value: k, selected: k === home(i.topic) }, '\u00a0\u00a0\u00a0'.repeat(n) + label(k)))));
   const type = section === 'papers' && can('folders') && h('select', {}, ...KINDS.map(k => h('option', { value: k, selected: k === kind(i) }, t('k_' + k)))), was = type && type.value;
+  const reads = S.v >= 5 && i.mime === 'application/pdf';
   let armed = false;
-  d.append(h('h2', {}, i.title), section === 'papers' ? art(kind(i)) : '', text, folder || '', h('div', { className: 'row' },
+  d.append(h('h2', {}, i.title), tname(i) && h('p', { className: 'tname' }, tname(i)), section === 'papers' ? art(kind(i)) : '', text, folder || '', h('div', { className: 'row' },
     !i.mime && /^https:\/\//.test(i.link) && h('a', { className: 'btn', target: '_blank', rel: 'noopener', href: i.link }, t('page')),
     !i.mime && canEdit && h('button', { className: 'primary', onclick: () => { d.close(); pick('', i); } }, t('attach')),
-    i.mime && h('a', { className: 'btn primary', target: '_blank', rel: 'noopener', href: `https://drive.google.com/file/d/${encodeURIComponent(i.id)}/view?authuser=${encodeURIComponent(S.me)}` }, t('open')),
+    reads && h('button', { className: 'primary', onclick: () => { d.close(); extra('present').then(() => extra('reader')).then(() => Reader.open(i, section)).catch(e => say(explain(e))); } }, t('readIt')),
+    i.mime && h('a', { className: reads ? 'btn' : 'btn primary', target: '_blank', rel: 'noopener', href: `https://drive.google.com/file/d/${encodeURIComponent(i.id)}/view?authuser=${encodeURIComponent(S.me)}` }, t(reads ? 'inDriveOpen' : 'open')),
+    canEdit && section === 'papers' && h('button', { ariaPressed: String(!!i.read), onclick: e => {
+      const read = !i.read; i.read = read; if (f.read) f.read.checked = read;
+      e.currentTarget.textContent = t(read ? 'wasread' : 'unread'); e.currentTarget.ariaPressed = String(read);
+      edit(section, l => { (l.find(x => x.id === i.id) || i).read = read; }, 'saveItem', i.id, { read });
+    } }, t(i.read ? 'wasread' : 'unread')),
     canEdit && !i.noAi && i.mime === 'application/pdf' && h('button', { onclick: async e => {
       e.target.disabled = true; text.textContent = t('working');
       try { const got = (await call('summarize', section, i.id, lang)).find(x => x.id === i.id); i.summary = got.summary; (S.lists[section].find(x => x.id === i.id) || {}).summary = got.summary; text.textContent = i.summary; draw(); }

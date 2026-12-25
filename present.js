@@ -41,13 +41,16 @@ window.Present = (() => {
   const script = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('pdf.js')); document.head.append(s); });
   const pdfjs = () => lib ||= script('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js').then(() => script('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js')).then(() => window.pdfjsLib).catch(e => { lib = null; throw e; });
   const db = (mode, fn) => new Promise((ok, no) => { const r = indexedDB.open('decks', 1); r.onupgradeneeded = () => r.result.createObjectStore('f'); r.onerror = () => no(r.error); r.onsuccess = () => { const q = fn(r.result.transaction('f', mode).objectStore('f')); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); }; });
-  async function bytes(i) {
+  async function bytes(i, section) {
     try { const had = await db('readonly', s => s.get(i.id)); if (had) return had.slice(0); } catch {}
-    const raw = atob(await call('readFile', 'slides', i.id)), b = new Uint8Array(raw.length);
+    const raw = atob(await call('readFile', section, i.id)), b = new Uint8Array(raw.length);
     for (let n = 0; n < raw.length; n++) b[n] = raw.charCodeAt(n);
     try { await db('readwrite', s => s.put(b.slice(0), i.id)); } catch {}
     return b;
   }
+
+  const CDN = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
+  const load = async data => (await pdfjs()).getDocument({ data, cMapUrl: CDN + 'cmaps/', cMapPacked: true, standardFontDataUrl: CDN + 'standard_fonts/' }).promise;
 
   // ---- the show
   async function open(item, closed) {
@@ -57,8 +60,8 @@ window.Present = (() => {
     let alive = true, pdf, n = 0, el = null, step = 0, editing = false, sel = -1, dirty = false, busy = false, doc = { rev: 0, data: null }, D, size = { w: 0, h: 0 }, ratio = 16 / 9, loose = null, again = null, timer;
     document.body.append(box); box.showModal();
     try {
-      const [js, data, saved] = await Promise.all([pdfjs(), bytes(item), call('readData', 'slides', key)]);
-      pdf = await js.getDocument({ data }).promise; doc = saved;
+      const [data, saved] = await Promise.all([bytes(item, 'slides'), call('readData', 'slides', key)]);
+      pdf = await load(data); doc = saved;
     } catch (e) { wait.textContent = /PDF_FAIL/.test(e.message) ? x('PDF_FAIL') : explain(e); bar.append(h('button', { onclick: () => box.close() }, '✕')); return; }
     if (!alive) return;
     D = doc.data || { trans: 'fade', slides: {} };
@@ -234,5 +237,5 @@ window.Present = (() => {
     const kk = keyOf(item.id);
     if (may && covers && !covers.data[kk]) { const c = await page(0), s = h('canvas', { width: 480, height: Math.round(480 / ratio) }); s.getContext('2d').drawImage(c, 0, 0, s.width, s.height); covers.data[kk] = s.toDataURL('image/jpeg', .78); queue(() => call('writeData', 'slides', 'covers', covers.data, covers.rev)).then(v => { covers.rev = v; }, () => { covers = null; }); }
   }
-  return { gallery };
+  return { gallery, bytes, load, keyOf };
 })();
