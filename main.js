@@ -54,6 +54,8 @@ const L = {
   NO_KEY: ['Gemini kaliti hali qo\'yilmagan.', 'The Gemini key is not set yet.', 'Ключ Gemini ещё не задан.', 'Gemini 키가 설정되지 않았습니다.'],
   NO_AI: ['Bu fayl maxfiy deb belgilangan.', 'This file is marked confidential.', 'Файл отмечен как конфиденциальный.', '기밀로 표시된 파일입니다.'],
   PDF_ONLY: ['Qisqacha mazmun faqat PDF uchun.', 'Summaries work for PDF only.', 'Только для PDF.', 'PDF만 요약할 수 있습니다.'],
+  pickRole: ['Kamida bitta bo\'limga "Ko\'radi" yoki "Tahrirlaydi" ni tanlang.', 'Choose "View" or "Edit" for at least one section.', 'Выберите «Просмотр» или «Правка» хотя бы для одного раздела.', '하나 이상의 항목에서 "보기" 또는 "편집"을 선택하세요.'],
+  SHARE_FAILED: ['Google Drive papkani ulashishga ruxsat bermadi. ', 'Google Drive refused to share the folder. ', 'Google Drive не разрешил открыть доступ к папке. ', 'Google Drive가 폴더 공유를 거부했습니다. '],
   BAD_EMAIL: ['Gmail manzilini tekshiring.', 'Check the email address.', 'Проверьте адрес.', '이메일 주소를 확인하세요.'],
   saving: ['Saqlanmoqda…', 'Saving…', 'Сохранение…', '저장 중…'],
   noPdf: ['PDF yo\'q', 'no PDF', 'нет PDF', 'PDF 없음'],
@@ -90,6 +92,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch {} }
 };
 let lang = LANGS[store.get('lang')] ? store.get('lang') : 'uz';
+let draft = { email: '', roles: {} };
 let S = null, tab = 'papers', query = '', waiting = 0, rev = 0, line = Promise.resolve(), cur = null, shown = '';
 // Small shared documents beside the file lists. layout: where folders stand around the thesis.
 // folders: folders inside folders and corrected types. about: short descriptions, only read here.
@@ -201,6 +204,8 @@ const call = (fn, ...args) => new Promise((ok, no) => google.script.run.withSucc
 const say = m => { const s = document.getElementById('status'); if (s) s.textContent = m; };
 const explain = e => {
   const code = Object.keys(L).find(k => /^[A-Z_]+$/.test(k) && String(e.message).includes(k));
+  if (code === 'SHARE_FAILED') return t(code) + String(e.message).split(code)[1];
+  if (/Access denied: DriveApp/.test(e.message)) return t('SHARE_FAILED') + '(Access denied)';
   return code ? t(code) : t('error') + e.message;
 };
 // Changes go to the server one after another, so answers can't overtake each other.
@@ -550,15 +555,23 @@ function settings(main) {
   }
   const box = h('div', { className: 'panel' }, h('h3', {}, t('members')), h('p', { className: 'mute' }, t('hint')));
   const member = (email, roles) => {
-    const sel = {}, mail = email ? null : h('input', { type: 'email', placeholder: 'name@gmail.com', ariaLabel: 'Gmail' });
-    const send = r => { const who = email || mail.value; run(t('loading'), async () => { S.members = await call('setMember', who, r); }); };
+    const sel = {}, mail = email ? null : h('input', { type: 'email', placeholder: 'name@gmail.com', ariaLabel: 'Gmail', value: draft.email });
+    const send = r => {
+      const who = email || mail.value.trim();
+      if (!email) {
+        if (!Object.values(r).some(Boolean)) return say(t('pickRole'));
+        draft = { email: who, roles: r };  // kept if Google refuses, so nothing has to be typed again
+      }
+      run(t('saving'), async () => { S.members = await call('setMember', who, r); if (!email) draft = { email: '', roles: {} }; }).then(() => scrollTo(0, 0));
+      scrollTo(0, 0);
+    };
     return h('div', { className: 'member' }, email ? h('b', {}, email) : mail, h('div', { className: 'row' },
       ...['thesis', 'papers', 'slides'].map(s => h('label', {}, t(s), sel[s] = h('select', {},
         ...['', 'view', 'edit'].map(r => h('option', { value: r, selected: (roles[s] || '') === r }, t('r' + (r || '0')))))))),
       h('div', { className: 'row' }, h('button', { className: 'primary', onclick: () => send(Object.fromEntries(Object.entries(sel).map(([s, e]) => [s, e.value]))) }, t('save')),
         email && h('button', { onclick: () => send({}) }, t('revoke'))));
   };
-  box.append(...Object.entries(S.members).map(([e, r]) => member(e, r)), member('', {}));
+  box.append(...Object.entries(S.members).map(([e, r]) => member(e, r)), member('', draft.roles));
   main.append(box);
 }
 

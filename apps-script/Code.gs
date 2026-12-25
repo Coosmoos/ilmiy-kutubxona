@@ -43,7 +43,7 @@ function boot() {
   if (owner && SECTIONS.some(s => !props_().getProperty('DIR_' + s))) setup();
   for (const s of FILES) if (roles[s]) lists[s] = read_(s);
   return {
-    v: 3, prefs: JSON.parse(props_().getProperty('PREFS') || '{}'),
+    v: 4, prefs: JSON.parse(props_().getProperty('PREFS') || '{}'),
     me: me, owner: owner, roles: roles, lists: lists,
     title: roles.thesis || roles.papers ? props_().getProperty('THESIS') || '' : '',
     members: owner ? members_() : null,
@@ -241,11 +241,17 @@ function find_(list, id) {
   if (!it) throw new Error('NOT_FOUND');
   return it;
 }
+// Leaves sharing that is already right alone, so a folder shared by hand in Drive also works.
 function share_(dir, email, role) {
   const has = users => users.some(u => u.getEmail().toLowerCase() === email);
-  if (has(dir.getEditors())) dir.removeEditor(email);
-  if (has(dir.getViewers())) dir.removeViewer(email);
-  if (role === 'edit') dir.addEditor(email);
-  if (role === 'view') dir.addViewer(email);
-  if (!role && (has(dir.getEditors()) || has(dir.getViewers()))) throw new Error('SHARE_FAILED');
+  const now = () => has(dir.getEditors()) ? 'edit' : has(dir.getViewers()) ? 'view' : '';
+  const was = now(), want = role || '';
+  if (was === want) return;
+  if (was === 'edit') dir.removeEditor(email);
+  if (was === 'view') dir.removeViewer(email);
+  if (want) {
+    try {
+      Drive.Permissions.create({ type: 'user', role: want === 'edit' ? 'writer' : 'reader', emailAddress: email }, dir.getId(), { sendNotificationEmail: false });
+    } catch (e) { throw new Error('SHARE_FAILED ' + dir.getName() + ': ' + e.message); }
+  } else if (now()) throw new Error('SHARE_FAILED ' + dir.getName());
 }
